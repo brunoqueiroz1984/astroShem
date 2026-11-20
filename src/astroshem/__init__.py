@@ -1,0 +1,1 @@
+"""AstroShem desktop application."""

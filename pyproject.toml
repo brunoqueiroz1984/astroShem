@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "astroshem"
+version = "0.1.0"
+description = "A desktop astrology chart and Shem HaMephorash catalog"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "kerykeion==6.1.0",
+    "PyQt6>=6.8,<7",
+    "tzdata>=2025.2",
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<10"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/astroshem"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
