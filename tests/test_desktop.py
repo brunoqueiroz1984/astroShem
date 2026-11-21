@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime
 from math import atan2, cos, degrees, radians, sin
 import os
@@ -8,7 +9,7 @@ from PyQt6.QtCore import QDate, QPoint, QSettings, Qt, QTime, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QLabel, QLineEdit,
-    QPushButton, QTabWidget, QTimeEdit, QTreeWidget,
+    QPushButton, QTableWidget, QTabWidget, QTimeEdit, QToolButton, QTreeWidget,
 )
 import pytest
 
@@ -17,9 +18,11 @@ from astroshem.astrology.kerykeion_adapter import calculate_chart
 from astroshem.astrology.models import BERLIN, ChartRequest, Location
 from astroshem.settings import load_location
 from astroshem.shem.catalog import load_catalog
+from astroshem.subjects import SubjectRepository, SubjectStoreError
 from astroshem.ui.chart_view import ChartView
 from astroshem.ui.main_window import MainWindow
 from astroshem.ui.style import DARK_STYLE
+from astroshem.ui.subject_dialog import SubjectDialog
 
 
 @pytest.fixture(scope="session")
@@ -129,7 +132,7 @@ def test_now_settings_and_failed_calculation(application, tmp_path, monkeypatch)
     settings_path = str(tmp_path / "settings.ini")
     settings = QSettings(settings_path, QSettings.Format.IniFormat)
     window = MainWindow(load_catalog())
-    controller = app.ChartController(window, settings)
+    controller = app.ChartController(window, settings, SubjectRepository(tmp_path / "subjects.sqlite3"))
     first = datetime(2026, 11, 20, 10, 11, 12, tzinfo=UTC)
     second = datetime(2026, 11, 20, 10, 12, 13, tzinfo=UTC)
     instants = iter((first, second, second, second))
@@ -191,7 +194,7 @@ def test_now_settings_and_failed_calculation(application, tmp_path, monkeypatch)
 def test_change_date_resolves_dst_and_keeps_the_instant_when_relocating(application, tmp_path, monkeypatch):
     window = MainWindow(load_catalog())
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
-    controller = app.ChartController(window, settings)
+    controller = app.ChartController(window, settings, SubjectRepository(tmp_path / "subjects.sqlite3"))
     now = datetime(2026, 11, 20, 10, 11, 12, tzinfo=UTC)
     requests = []
 
@@ -260,4 +263,283 @@ def test_change_date_resolves_dst_and_keeps_the_instant_when_relocating(applicat
     QTest.mouseClick(window.findChild(QPushButton, "nowButton"), Qt.MouseButton.LeftButton)
     assert requests[-1] == ChartRequest(now, new_york)
     assert title.text() == "Current sky"
+    window.close()
+
+
+def _with_subject_dialog(application, window, interact):
+    errors = []
+
+    def run():
+        dialog = application.activeModalWidget()
+        try:
+            assert isinstance(dialog, SubjectDialog)
+            interact(dialog)
+        except Exception as error:
+            errors.append(error)
+        finally:
+            if dialog is not None and dialog.isVisible():
+                dialog.reject()
+
+    QTimer.singleShot(0, run)
+    window.findChild(QPushButton, "saveChart").click()
+    if errors:
+        raise errors[0]
+
+
+def _choose_page(window, text):
+    navigation = window.findChild(QToolButton, "navigationMenu")
+    assert navigation.accessibleName() == "Navigation menu"
+    next(action for action in navigation.menu().actions() if action.text() == text).trigger()
+
+
+def _dialog_button(dialog, text):
+    return next(button for button in dialog.findChildren(QPushButton) if button.text() == text)
+
+
+def test_subjects_save_restart_search_open_and_edit(application, tmp_path, monkeypatch):
+    path = tmp_path / "subjects.sqlite3"
+    settings_path = str(tmp_path / "settings.ini")
+    saved_birth = datetime(2024, 10, 27, 1, 30, tzinfo=UTC)
+
+    class Clock:
+        @staticmethod
+        def now(timezone):
+            assert timezone is UTC
+            return saved_birth
+
+    monkeypatch.setattr(app, "datetime", Clock)
+    repository = SubjectRepository(path)
+    window = MainWindow(load_catalog())
+    controller = app.ChartController(window, QSettings(settings_path, QSettings.Format.IniFormat), repository)
+    window.show()
+    controller.refresh()
+    assert not path.exists()
+
+    def enter_birth(dialog):
+        date = dialog.findChild(QDateEdit)
+        time = dialog.findChild(QTimeEdit)
+        occurrence = dialog.findChild(QComboBox)
+        submit = _dialog_button(dialog, "Save chart")
+        assert date.date() == QDate(2024, 10, 27)
+        assert time.time() == QTime(2, 30)
+        assert occurrence.currentIndex() == 1
+        assert not submit.isEnabled()
+        dialog.findChild(QLineEdit, "subjectName").setText("  Ada  ")
+        date.setDate(QDate(2024, 3, 31))
+        assert not submit.isEnabled()
+        date.setDate(QDate(2024, 10, 27))
+        assert submit.isEnabled() and occurrence.currentIndex() == 1
+        submit.click()
+
+    _with_subject_dialog(application, window, enter_birth)
+    subject, = repository.list_subjects()
+    assert subject.name == "Ada"
+    assert subject.birth.instant_utc == saved_birth
+    assert window.findChild(QLabel, "chartTitle").text() == "Ada’s natal chart"
+    assert window.findChild(QPushButton, "saveChart").text() == "Edit chart"
+    duplicate = repository.create("Ada", ChartRequest(saved_birth.replace(day=28), BERLIN))
+    window.close()
+
+    window = MainWindow(load_catalog())
+    settings = QSettings(settings_path, QSettings.Format.IniFormat)
+    repository = SubjectRepository(path)
+    controller = app.ChartController(window, settings, repository)
+    window.show()
+    controller.refresh()
+    _choose_page(window, "Subjects")
+    table = window.findChild(QTableWidget, "subjectsTable")
+    search = window.findChild(QLineEdit, "subjectSearch")
+    view = window.findChild(QPushButton, "viewSubject")
+    search.setText("no match")
+    assert table.rowCount() == 0 and not view.isEnabled()
+    search.setText("aD")
+    assert table.rowCount() == 2
+    assert [table.horizontalHeaderItem(i).text() for i in range(5)] == [
+        "Name", "Birth date/time", "Timezone", "Notes", "Tags",
+    ]
+    assert [table.item(0, i).text() for i in range(5)] == [
+        "Ada", "2024-10-27 02:30:00", "Europe/Berlin", "", "",
+    ]
+    table.selectRow(0)
+    table.setFocus()
+    application.processEvents()
+    QTest.keyClick(table, Qt.Key.Key_Return)
+    assert not window.subjects.isVisible()
+    title = window.findChild(QLabel, "chartTitle")
+    assert title.text() == "Ada’s natal chart"
+    assert _dialog_button(window, "Change location").isHidden()
+    assert _dialog_button(window, "Change date").isHidden()
+
+    def edit_birth(dialog):
+        dialog.findChild(QLineEdit, "subjectName").setText("Ada Lovelace")
+        dialog.findChild(QLineEdit, "locationName").setText("New York")
+        latitude, longitude = dialog.findChildren(QDoubleSpinBox)
+        latitude.setValue(40.7128)
+        longitude.setValue(-74.0060)
+        assert dialog.findChild(QComboBox).currentIndex() == 1
+        dialog.findChild(QLineEdit, "locationTimeZone").setText("America/New_York")
+        assert dialog.findChild(QTimeEdit).time() == QTime(2, 30)
+        _dialog_button(dialog, "Save changes").click()
+
+    _with_subject_dialog(application, window, edit_birth)
+    updated = repository.get(subject.id)
+    assert updated.name == "Ada Lovelace"
+    assert updated.birth.instant_utc == datetime(2024, 10, 27, 6, 30, tzinfo=UTC)
+    assert updated.birth.location == Location("New York", 40.7128, -74.0060, "America/New_York")
+    assert repository.get(duplicate.id) == duplicate
+    assert title.text() == "Ada Lovelace’s natal chart"
+    assert load_location(settings) == BERLIN
+
+    window.findChild(QPushButton, "nowButton").click()
+    assert title.text() == "Current sky"
+    assert "Berlin" in window.findChild(QLabel, "chartLocation").text()
+    _choose_page(window, "Subjects")
+    assert search.text() == "aD"
+    assert [table.item(row, 0).text() for row in range(2)] == ["Ada", "Ada Lovelace"]
+    table.selectRow(0)
+    view.click()
+    assert title.text() == "Ada’s natal chart"
+    assert "28 Oct 2024" in window.findChild(QLabel, "chartTime").text()
+    _choose_page(window, "Subjects")
+    application.processEvents()
+    second_row = table.visualItemRect(table.item(1, 0)).center()
+    QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=second_row)
+    QTest.mouseDClick(table.viewport(), Qt.MouseButton.LeftButton, pos=second_row)
+    assert title.text() == "Ada Lovelace’s natal chart"
+    window.close()
+
+
+def test_failed_subject_operations_keep_inputs_and_home_chart(application, tmp_path, monkeypatch):
+    window = MainWindow(load_catalog())
+    path = tmp_path / "subjects.sqlite3"
+    repository = SubjectRepository(path)
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    controller = app.ChartController(window, settings, repository)
+    window.show()
+    controller.refresh()
+    page = window.subjects
+    _choose_page(window, "Subjects")
+    assert page.findChild(QTableWidget).rowCount() == 0
+    assert not page.findChild(QPushButton, "viewSubject").isEnabled()
+    _choose_page(window, "Home")
+    original = window.findChild(QLabel, "chartTime").text()
+
+    def fail_write(name, request):
+        raise SubjectStoreError("The database is unavailable.")
+
+    def try_saving(dialog):
+        name = dialog.findChild(QLineEdit, "subjectName")
+        name.setText("Elena")
+        save = _dialog_button(dialog, "Save chart")
+        error = dialog.findChild(QLabel, "errorLabel")
+        with monkeypatch.context() as patch:
+            patch.setattr(app, "calculate_chart", lambda request: replace(calculate_chart(request), wheel_svg=b""))
+            save.click()
+            assert "could not load" in error.text()
+            assert dialog.isVisible() and name.text() == "Elena"
+            assert repository.list_subjects() == ()
+        with monkeypatch.context() as patch:
+            patch.setattr(repository, "create", fail_write)
+            save.click()
+            assert "database is unavailable" in error.text()
+            assert dialog.isVisible() and name.text() == "Elena"
+        _dialog_button(dialog, "Cancel").click()
+
+    _with_subject_dialog(application, window, try_saving)
+    assert repository.list_subjects() == ()
+    assert window.findChild(QLabel, "chartTime").text() == original
+    subject = repository.create("Elena", ChartRequest(datetime(1990, 6, 5, 10, tzinfo=UTC), BERLIN))
+    _choose_page(window, "Subjects")
+    page.findChild(QTableWidget).selectRow(0)
+
+    def fail_calculation(request):
+        raise RuntimeError("Ephemeris unavailable.")
+
+    monkeypatch.setattr(app, "calculate_chart", fail_calculation)
+    page.findChild(QPushButton, "viewSubject").click()
+    assert page.isVisible()
+    assert "Ephemeris unavailable" in page.findChild(QLabel, "subjectLibraryError").text()
+    assert repository.get(subject.id) == subject
+    _choose_page(window, "Home")
+    assert window.findChild(QLabel, "chartTime").text() == original
+    window.close()
+
+
+@pytest.mark.parametrize("mode", ["location", "save", "edit"])
+def test_city_picker_fills_location_and_accepts_manual_overrides(application, tmp_path, mode):
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    repository = SubjectRepository(tmp_path / "subjects.sqlite3")
+    window = MainWindow(load_catalog())
+    controller = app.ChartController(window, settings, repository)
+    window.show()
+    if mode == "edit":
+        subject = repository.create("Existing", ChartRequest(datetime(2000, 6, 20, 10, tzinfo=UTC), BERLIN))
+        controller.open_subject(subject.id)
+    else:
+        controller.refresh()
+    errors = []
+
+    def choose_location(dialog):
+        query = dialog.findChild(QLineEdit, "citySearch")
+        query.setFocus()
+        QTest.keyClicks(query, "Tokyo")
+        QTest.qWait(200)
+        popup = query.completer().popup()
+        assert popup.isVisible()
+        first = popup.model().index(0, 0)
+        assert "Tokyo, Japan" in first.data()
+        if mode == "location":
+            popup.setCurrentIndex(first)
+            QTest.keyClick(query, Qt.Key.Key_Return)
+            assert dialog.isVisible()
+        else:
+            QTest.mouseClick(popup.viewport(), Qt.MouseButton.LeftButton, pos=popup.visualRect(first).center())
+        name = dialog.findChild(QLineEdit, "locationName")
+        zone = dialog.findChild(QLineEdit, "locationTimeZone")
+        latitude, longitude = dialog.findChildren(QDoubleSpinBox)
+        assert "Tokyo, Japan" in name.text()
+        assert zone.text() == "Asia/Tokyo"
+        assert latitude.value() == pytest.approx(35.6895, abs=0.02)
+        assert longitude.value() == pytest.approx(139.6917, abs=0.02)
+        name.setText("Tokyo hospital")
+        latitude.setValue(35.7)
+        zone.setText("Japan")
+
+    def interact(dialog):
+        time = dialog.findChild(QTimeEdit)
+        birth_time = time.time() if time is not None else None
+        choose_location(dialog)
+        if mode == "location":
+            _dialog_button(dialog, "Apply").click()
+        else:
+            assert time.time() == birth_time
+            dialog.findChild(QLineEdit, "subjectName").setText("Tokyo subject")
+            action = "Save chart" if mode == "save" else "Save changes"
+            _dialog_button(dialog, action).click()
+
+    def change_location():
+        dialog = application.activeModalWidget()
+        try:
+            interact(dialog)
+        except Exception as error:
+            errors.append(error)
+        finally:
+            if dialog is not None and dialog.isVisible():
+                dialog.reject()
+
+    if mode == "location":
+        QTimer.singleShot(0, change_location)
+        _dialog_button(window, "Change location").click()
+        if errors:
+            raise errors[0]
+        location = load_location(settings)
+    else:
+        _with_subject_dialog(application, window, interact)
+        saved, = repository.list_subjects()
+        if mode == "edit":
+            assert saved.id == subject.id
+        location = saved.birth.location
+    assert location.name == "Tokyo hospital"
+    assert location.latitude == 35.7
+    assert location.time_zone == "Japan"
     window.close()

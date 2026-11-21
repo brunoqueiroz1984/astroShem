@@ -1,34 +1,43 @@
 import logging
 import sys
 from datetime import UTC, datetime
+from functools import partial
+from pathlib import Path
 
-from PyQt6.QtCore import QObject, QSettings, QTimer, pyqtSlot
+from PyQt6.QtCore import QObject, QSettings, QStandardPaths, QTimer, pyqtSlot
 from PyQt6.QtWidgets import QApplication, QDialog
 
 from .astrology.kerykeion_adapter import calculate_chart
 from .astrology.models import ChartRequest, Location
 from .settings import load_location, save_location
 from .shem.catalog import load_catalog
+from .subjects import Subject, SubjectRepository, SubjectStoreError
 from .ui.date_time_dialog import DateTimeDialog
 from .ui.location_dialog import LocationDialog
-from .ui.main_window import MainWindow
+from .ui.main_window import MainWindow, PreparedChart
 from .ui.style import DARK_STYLE
+from .ui.subject_dialog import SubjectDialog
 
 
 LOGGER = logging.getLogger(__name__)
 
 
 class ChartController(QObject):
-    def __init__(self, window: MainWindow, settings: QSettings) -> None:
+    def __init__(self, window: MainWindow, settings: QSettings, subjects: SubjectRepository) -> None:
         super().__init__(window)
         self._window = window
         self._settings = settings
+        self._subjects = subjects
         self._location = load_location(settings)
         self._last_request: ChartRequest | None = None
         self._selected_instant: datetime | None = None
+        self._active_subject: Subject | None = None
         window.now_requested.connect(self.refresh)
         window.date_requested.connect(self.edit_date)
         window.location_requested.connect(self.edit_location)
+        window.save_chart_requested.connect(self.edit_subject)
+        window.subjects_requested.connect(self.load_subjects)
+        window.subjects.view_requested.connect(self.open_subject)
 
     @pyqtSlot()
     def refresh(self) -> None:
@@ -66,7 +75,71 @@ class ChartController(QObject):
             return False
         self._last_request = request
         self._selected_instant = selected_instant
+        self._active_subject = None
         return True
+
+    @pyqtSlot()
+    def load_subjects(self) -> None:
+        try:
+            subjects = self._subjects.list_subjects()
+        except SubjectStoreError as error:
+            self._window.subjects.show_error(str(error))
+            return
+        self._window.subjects.set_subjects(subjects)
+
+    @pyqtSlot(str)
+    def open_subject(self, subject_id: str) -> None:
+        try:
+            subject = self._subjects.get(subject_id)
+            prepared = self._window.prepare_chart(calculate_chart(subject.birth))
+        except SubjectStoreError as error:
+            self._window.subjects.show_error(str(error))
+            return
+        except Exception as error:
+            LOGGER.exception("Saved chart could not be calculated or rendered")
+            self._window.subjects.show_error(f"Unable to open the natal chart. {error}")
+            return
+        self._show_subject(subject, prepared)
+
+    @pyqtSlot()
+    def edit_subject(self) -> None:
+        if self._last_request is None:
+            return
+        subject = self._active_subject
+        dialog = SubjectDialog(self._last_request, self._window, name=subject.name if subject else None)
+        dialog.submitted.connect(partial(self._save_subject, dialog, subject.id if subject else None))
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def _save_subject(
+        self, dialog: SubjectDialog, subject_id: str | None, name: str, request: ChartRequest,
+    ) -> None:
+        try:
+            prepared = self._window.prepare_chart(calculate_chart(request))
+        except Exception as error:
+            LOGGER.exception("Natal chart could not be calculated or rendered")
+            dialog.show_error(f"Unable to calculate the natal chart. {error}")
+            return
+        try:
+            if subject_id is None:
+                saved = self._subjects.create(name, request)
+            else:
+                saved = self._subjects.update(subject_id, name, request)
+        except SubjectStoreError as error:
+            dialog.show_error(str(error))
+            return
+        self._window.subjects.upsert_subject(saved)
+        self._show_subject(saved, prepared)
+        dialog.accept()
+
+    def _show_subject(self, subject: Subject, prepared: PreparedChart) -> None:
+        self._window.display_chart(prepared, subject_name=subject.name)
+        self._active_subject = subject
+        self._last_request = subject.birth
+        self._selected_instant = None
+        self._window.show_home()
 
 
 def main() -> int:
@@ -76,8 +149,10 @@ def main() -> int:
     application.setStyle("Fusion")
     application.setStyleSheet(DARK_STYLE)
 
+    data_directory = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
+    subjects = SubjectRepository(data_directory / "subjects.sqlite3")
     window = MainWindow(load_catalog())
-    controller = ChartController(window, QSettings())
+    controller = ChartController(window, QSettings(), subjects)
     window.show()
     QTimer.singleShot(0, controller.refresh)
     return application.exec()

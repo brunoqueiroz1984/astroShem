@@ -1,8 +1,10 @@
+from dataclasses import dataclass
+
 from PyQt6.QtCore import QByteArray, Qt, pyqtSignal
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (
-    QCheckBox, QHBoxLayout, QLabel, QMainWindow, QPushButton, QSplitter,
-    QTabWidget, QVBoxLayout, QWidget,
+    QCheckBox, QHBoxLayout, QLabel, QMainWindow, QMenu, QPushButton, QSizePolicy,
+    QSplitter, QStackedWidget, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from ..astrology.models import BERLIN, ChartSnapshot
@@ -10,12 +12,22 @@ from ..shem.catalog import Catalog
 from .chart_details import ChartDetails
 from .chart_view import ChartView
 from .shem_panel import ShemPanel
+from .subjects_page import SubjectsPage
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedChart:
+    snapshot: ChartSnapshot
+    wheel: QSvgRenderer
+    grid: QSvgRenderer
 
 
 class MainWindow(QMainWindow):
     now_requested = pyqtSignal()
     date_requested = pyqtSignal()
     location_requested = pyqtSignal()
+    save_chart_requested = pyqtSignal()
+    subjects_requested = pyqtSignal()
 
     def __init__(self, catalog: Catalog) -> None:
         super().__init__()
@@ -28,42 +40,94 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(14)
 
+        home_header = QWidget()
         header, ring_toggle = self._build_header()
-        layout.addLayout(header)
-        layout.addLayout(self._build_chart_metadata())
+        home_header.setLayout(header)
+        subjects_header = QLabel("Subjects")
+        subjects_header.setObjectName("subjectsTitle")
+        self._headers = QStackedWidget()
+        self._headers.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._headers.addWidget(home_header)
+        self._headers.addWidget(subjects_header)
+        navigation = QHBoxLayout()
+        navigation.addWidget(self._headers, 1)
+        navigation.addWidget(self._build_navigation_button())
+        layout.addLayout(navigation)
+
+        self._home = QWidget()
+        home_layout = QVBoxLayout(self._home)
+        home_layout.setContentsMargins(0, 0, 0, 0)
+        home_layout.setSpacing(14)
+        home_layout.addLayout(self._build_chart_metadata())
 
         self._message = QLabel()
         self._message.setObjectName("errorLabel")
         self._message.setWordWrap(True)
         self._message.setTextFormat(Qt.TextFormat.PlainText)
         self._message.hide()
-        layout.addWidget(self._message)
+        home_layout.addWidget(self._message)
 
-        layout.addWidget(self._build_main_content(catalog), 1)
+        home_layout.addWidget(self._build_main_content(catalog), 1)
+        self.subjects = SubjectsPage()
+        self._pages = QStackedWidget()
+        self._pages.addWidget(self._home)
+        self._pages.addWidget(self.subjects)
+        layout.addWidget(self._pages, 1)
         ring_toggle.toggled.connect(self._wheel.set_ring_visible)
         self._has_chart = False
+
+    def _build_navigation_button(self) -> QToolButton:
+        button = QToolButton()
+        button.setObjectName("navigationMenu")
+        button.setText("☰")
+        button.setAccessibleName("Navigation menu")
+        button.setToolTip("Navigation menu")
+        button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(button)
+        menu.addAction("Home").triggered.connect(self.show_home)
+        menu.addAction("Subjects").triggered.connect(self.show_subjects)
+        button.setMenu(menu)
+        return button
+
+    def show_home(self) -> None:
+        self._headers.setCurrentIndex(0)
+        self._pages.setCurrentWidget(self._home)
+
+    def show_subjects(self) -> None:
+        self._headers.setCurrentIndex(1)
+        self._pages.setCurrentWidget(self.subjects)
+        self.subjects_requested.emit()
 
     def _build_header(self) -> tuple[QHBoxLayout, QCheckBox]:
         self._title = QLabel("Current sky")
         self._title.setObjectName("chartTitle")
+        self._title.setTextFormat(Qt.TextFormat.PlainText)
+        self._title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         now_button = QPushButton("Now")
         now_button.setObjectName("nowButton")
         now_button.setToolTip("Calculate a chart for the current time")
         now_button.clicked.connect(self.now_requested)
-        date_button = QPushButton("Change date")
-        date_button.clicked.connect(self.date_requested)
-        location_button = QPushButton("Change location")
-        location_button.clicked.connect(self.location_requested)
+        self._date_button = QPushButton("Change date")
+        self._date_button.clicked.connect(self.date_requested)
+        self._location_button = QPushButton("Change location")
+        self._location_button.clicked.connect(self.location_requested)
+        self._save_button = QPushButton("Save chart")
+        self._save_button.setObjectName("saveChart")
+        self._save_button.setEnabled(False)
+        self._save_button.clicked.connect(self.save_chart_requested)
         ring_toggle = QCheckBox("Shem ring")
         ring_toggle.setChecked(True)
 
         header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(10)
         header.addWidget(self._title, 1)
         header.addWidget(ring_toggle)
         header.addSpacing(8)
-        header.addWidget(location_button)
-        header.addWidget(date_button)
+        header.addWidget(self._location_button)
+        header.addWidget(self._date_button)
+        header.addWidget(self._save_button)
         header.addWidget(now_button)
         return header, ring_toggle
 
@@ -106,22 +170,39 @@ class MainWindow(QMainWindow):
         self._message.setText(message)
         self._message.show()
 
-    def set_chart(self, chart: ChartSnapshot, *, is_current: bool = True) -> None:
+    @staticmethod
+    def prepare_chart(chart: ChartSnapshot) -> PreparedChart:
         wheel = QSvgRenderer(QByteArray(chart.wheel_svg))
         grid = QSvgRenderer(QByteArray(chart.aspect_grid_svg))
         if not all(svg.isValid() and not svg.viewBoxF().isEmpty() for svg in (wheel, grid)):
             raise ValueError("Qt could not load the astrology chart SVG.")
+        return PreparedChart(chart, wheel, grid)
 
+    def set_chart(self, chart: ChartSnapshot, *, is_current: bool = True) -> None:
+        self.display_chart(self.prepare_chart(chart), is_current=is_current)
+
+    def display_chart(
+        self, prepared: PreparedChart, *, is_current: bool = False, subject_name: str | None = None,
+    ) -> None:
+        chart = prepared.snapshot
         local_time = chart.request.local_time
         offset = local_time.strftime("%:z")
         location = chart.request.location
-        location_name = f"{location.name} (preset)" if location == BERLIN else location.name
+        saved = subject_name is not None
+        location_name = f"{location.name} (preset)" if not saved and location == BERLIN else location.name
         latitude = f"{abs(location.latitude):.4f}° {'N' if location.latitude >= 0 else 'S'}"
         longitude = f"{abs(location.longitude):.4f}° {'E' if location.longitude >= 0 else 'W'}"
 
-        self._wheel.set_chart(wheel, chart.seventh_cusp)
-        self._details.set_chart(chart, grid)
-        self._title.setText("Current sky" if is_current else "Sky chart")
+        self._wheel.set_chart(prepared.wheel, chart.seventh_cusp)
+        self._details.set_chart(chart, prepared.grid)
+        title = "Current sky" if is_current else "Sky chart"
+        if saved:
+            title = f"{subject_name}’s natal chart"
+        self._title.setText(title)
+        self._save_button.setText("Edit chart" if saved else "Save chart")
+        self._save_button.setEnabled(True)
+        self._date_button.setVisible(not saved)
+        self._location_button.setVisible(not saved)
         self._time.setText(f"{local_time:%a, %d %b %Y · %H:%M:%S} (UTC{offset})")
         self._location.setText(f"{location_name}   ·   {latitude}, {longitude}   ·   {location.time_zone}")
         self._has_chart = True

@@ -13,15 +13,27 @@ uv run --locked python -m astroshem
 
 The first chart uses the Berlin preset. **Change location** accepts a name, signed latitude and longitude, and an IANA time zone such as `America/New_York`. The app remembers the location after a successful calculation.
 
+In **Change location**, **Save chart**, and **Edit chart**, type at least two characters into **Search city**. Select a match to fill in the place name, coordinates, and time zone. You can edit those fields afterward or enter a location manually. City search works offline.
+
 Use **Change date** to pick a date and time in the chart location’s time zone, then click **Apply**. Changing locations keeps a manually selected instant and displays it in the new local time. Click **Now** to return to the current moment.
 
 Hover over the Shem ring to see a sector’s angel. Click a sector to open its entry, or open **Shem angels** to search by name or number. Catalog selection highlights the matching sector when the ring is visible.
+
+## Saved natal charts
+
+On Home, click **Save chart** to enter a subject’s name and review their birth details. Open **Subjects** from the top-right menu to search your library and view a chart. **Edit chart** updates the open subject, and **Now** returns to the current sky.
+
+AstroShem stores the library locally in `subjects.sqlite3` in its per-user application data folder under `%LOCALAPPDATA%` on Windows. The saved birth details are used to calculate the chart when you open it.
 
 ## Development
 
 Run `uv run --locked pytest` to check the chart adapter, settings, ring alignment, and desktop interactions. The [project plan](plan.md) describes the architecture and backlog.
 
+To rebuild the bundled city index, download `cities500.zip`, `admin1CodesASCII.txt`, and `countryInfo.txt` into one folder and run `uv run --locked python scripts/build_places.py <folder>`. [GeoNames downloads](https://download.geonames.org/export/dump/)
+
 ## Sources and licenses
+
+The offline city index adapts city records, alternate names, country labels, and regional labels from GeoNames under CC BY 4.0. AstroShem joins those records, normalizes names for search, and packages them in SQLite. [GeoNames dataset and license](https://download.geonames.org/export/dump/readme.txt) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
 The catalog uses Lazare Lenain’s `La Science cabalistique` (1823). The bundled names and numbering use the Magick.ly reading edition, licensed under CC BY 4.0. AstroShem derives tropical degree ranges from the angel order and Lenain’s five-degree correspondence. [Reading edition](https://magick.ly/kabbalah/yhvh/72angels) · [Correspondence tables](https://magick.ly/books/la-science-cabalistique/chapitre-4) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
