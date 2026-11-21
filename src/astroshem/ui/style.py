@@ -53,7 +53,7 @@ QTabBar::tab:selected {
     background: #25324b;
     border-bottom: 2px solid #e0b77c;
 }
-QTableWidget, QListWidget {
+QTableWidget, QTreeWidget#shemAngelList {
     border: 1px solid #334361;
     border-radius: 4px;
     background: #141e31;
@@ -61,7 +61,7 @@ QTableWidget, QListWidget {
     selection-background-color: #425374;
     selection-color: #fff1d8;
 }
-QListWidget::item { padding: 6px; }
+QLabel#angelDetails { background: #19243a; border-left: 2px solid #435574; }
 QToolTip {
     background: #263753;
     border: 1px solid #63799e;

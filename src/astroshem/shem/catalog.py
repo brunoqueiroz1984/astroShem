@@ -1,6 +1,7 @@
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.resources import files
+from typing import Any
 from unicodedata import category, normalize
 
 from ..zodiac import SIGN_NAMES
@@ -29,6 +30,7 @@ class Catalog:
     source_title: str
     source_url: str
     angels: tuple[Angel, ...]
+    details_by_number: dict[int, dict[str, Any]] = field(default_factory=dict, compare=False, repr=False)
 
     def at_longitude(self, longitude: float) -> Angel:
         return self.angels[int((longitude % 360) // SECTOR_WIDTH)]
@@ -50,4 +52,5 @@ def load_catalog() -> Catalog:
     angels = tuple(Angel(**record) for record in data["angels"])
     if tuple(angel.number for angel in angels) != tuple(range(1, 73)):
         raise ValueError("The Shem catalog must contain entries 1 through 72 in order.")
-    return Catalog(data["source_title"], data["source_url"], angels)
+    details = {int(number): record for number, record in data.get("details_by_number", {}).items()}
+    return Catalog(data["source_title"], data["source_url"], angels, details)

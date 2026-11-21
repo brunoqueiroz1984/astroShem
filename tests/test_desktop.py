@@ -7,8 +7,8 @@ from xml.etree import ElementTree
 from PyQt6.QtCore import QDate, QPoint, QSettings, Qt, QTime, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QLabel, QLineEdit, QListWidget,
-    QPushButton, QTabWidget, QTimeEdit,
+    QApplication, QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QLabel, QLineEdit,
+    QPushButton, QTabWidget, QTimeEdit, QTreeWidget,
 )
 import pytest
 
@@ -61,7 +61,7 @@ def test_shem_selection_follows_svg_rotation_after_resize(application, hour, win
 
     wheel = window.findChild(ChartView)
     tabs = window.findChild(QTabWidget)
-    angels = window.findChild(QListWidget)
+    angels = window.findChild(QTreeWidget)
     radius = min(wheel.width(), wheel.height()) * 55.5 / 122
     angle = radians(_aries_angle_in_svg(chart.wheel_svg) + 2.5)
     aries_sector = QPoint(
@@ -70,21 +70,58 @@ def test_shem_selection_follows_svg_rotation_after_resize(application, hour, win
     )
     QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=aries_sector)
     assert tabs.tabText(tabs.currentIndex()) == "Shem angels"
-    assert angels.currentItem().text().startswith("01   Vehuiah")
+    vehuiah = angels.currentItem()
+    assert vehuiah.text(0).startswith("01   Vehuiah")
+    assert vehuiah.isExpanded()
+    details_card = angels.itemWidget(vehuiah.child(0), 0)
+    details = details_card.text()
+    assert "והויה" in details
+    assert "Seraphim" in details
+    assert "Psalm 3:3" in details
+    assert "<b>Rules</b>" not in details
 
     application.processEvents()
+    assert details_card.heightForWidth(details_card.width()) <= details_card.height()
     selected_ring = wheel.grab().toImage()
     selected_scale = selected_ring.devicePixelRatio()
+    # Sample the sector fill outward from the number at its center.
+    highlight_radius = min(wheel.width(), wheel.height()) * 58 / 122
+    sample_x = wheel.width() / 2 + highlight_radius * cos(angle)
+    sample_y = wheel.height() / 2 - highlight_radius * sin(angle)
     assert selected_ring.pixelColor(
-        round(aries_sector.x() * selected_scale), round(aries_sector.y() * selected_scale)
+        round(sample_x * selected_scale), round(sample_y * selected_scale)
     ).name() == "#c49d62"
 
     QTest.keyClick(angels, Qt.Key.Key_Down)
-    assert angels.currentItem().text().startswith("02   Jeliel")
+    jeliel = angels.currentItem()
+    assert jeliel.text(0).startswith("02   Jeliel")
+    assert jeliel.isExpanded()
+    assert not vehuiah.isExpanded()
+    assert "יליאל" in angels.itemWidget(jeliel.child(0), 0).text()
     assert wheel._selected == 2
     window.findChild(QCheckBox).setChecked(False)
     QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=aries_sector)
     assert wheel._selected == 2
+    window.close()
+
+
+def test_clicking_a_filtered_angel_expands_its_details(application):
+    window = MainWindow(load_catalog())
+    window.show()
+    tabs = window.findChild(QTabWidget)
+    tabs.setCurrentIndex(1)
+    search = tabs.currentWidget().findChild(QLineEdit)
+    search.setText("Lauviah")
+    tree = tabs.currentWidget().findChild(QTreeWidget)
+    application.processEvents()
+    assert tree.topLevelItemCount() == 2
+    angel = tree.topLevelItem(1)
+    QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=tree.visualItemRect(angel).center())
+
+    assert tree.currentItem() is angel
+    assert angel.isExpanded()
+    assert "Gemini · sector 5 of 6" in tree.itemWidget(angel.child(0), 0).text()
+    assert window.findChild(ChartView)._selected == 17
     window.close()
 
 
