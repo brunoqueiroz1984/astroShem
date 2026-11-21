@@ -19,6 +19,8 @@ Use **Change date** to pick a date and time in the chart location’s time zone,
 
 Hover over the Shem ring to see a sector’s angel. Click a sector to open its entry, or open **Shem angels** to search by name or number. Catalog selection highlights the matching sector when the ring is visible.
 
+Hover over a chart glyph to see its zodiac position. Click it to highlight the point and its aspects and open the associated angel. Press **Esc** to clear the point highlight.
+
 ## Saved natal charts
 
 On Home, click **Save chart** to enter a subject’s name and review their birth details. Open **Subjects** from the top-right menu to search your library and view a chart. **Edit chart** updates the open subject, and **Now** returns to the current sky.

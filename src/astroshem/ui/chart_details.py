@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..astrology.models import ChartPosition, ChartSnapshot
+from ..zodiac import format_sign_degree
 
 
 def section_label(text: str) -> QLabel:
@@ -16,11 +17,8 @@ def section_label(text: str) -> QLabel:
 
 
 def _coordinates_text(point: ChartPosition) -> str:
-    seconds_total = min(round(point.sign_degree * 3600), 30 * 3600 - 1)
-    degrees, remainder = divmod(seconds_total, 3600)
-    minutes, seconds = divmod(remainder, 60)
     motion = " ℞" if point.retrograde else ""
-    return f"{degrees}°{minutes:02d}′{seconds:02d}″ {point.sign[:3]}{motion}"
+    return f"{format_sign_degree(point.sign_degree)} {point.sign[:3]}{motion}"
 
 
 class AspectGrid(QWidget):

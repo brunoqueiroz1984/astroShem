@@ -24,7 +24,8 @@ POINT_LABELS = {
 
 def _position(point: KerykeionPointModel, label: str) -> ChartPosition:
     return ChartPosition(
-        label, SIGN_NAMES[point.sign_num], point.position, point.abs_pos, bool(point.retrograde)
+        label, SIGN_NAMES[point.sign_num], point.position, point.abs_pos,
+        retrograde=point.retrograde, point_id=point.name,
     )
 
 

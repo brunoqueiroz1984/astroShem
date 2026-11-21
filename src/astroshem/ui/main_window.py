@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 from PyQt6.QtCore import QByteArray, Qt, pyqtSignal
+from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (
     QCheckBox, QHBoxLayout, QLabel, QMainWindow, QMenu, QPushButton, QSizePolicy,
@@ -68,6 +69,8 @@ class MainWindow(QMainWindow):
         home_layout.addWidget(self._message)
 
         home_layout.addWidget(self._build_main_content(catalog), 1)
+        clear_point = QShortcut(QKeySequence(Qt.Key.Key_Escape), self._home)
+        clear_point.activated.connect(self._wheel.clear_point_selection)
         self.subjects = SubjectsPage()
         self._pages = QStackedWidget()
         self._pages.addWidget(self._home)
@@ -193,7 +196,7 @@ class MainWindow(QMainWindow):
         latitude = f"{abs(location.latitude):.4f}° {'N' if location.latitude >= 0 else 'S'}"
         longitude = f"{abs(location.longitude):.4f}° {'E' if location.longitude >= 0 else 'W'}"
 
-        self._wheel.set_chart(prepared.wheel, chart.seventh_cusp)
+        self._wheel.set_chart(prepared.wheel, chart)
         self._details.set_chart(chart, prepared.grid)
         title = "Current sky" if is_current else "Sky chart"
         if saved:

@@ -54,7 +54,8 @@ class ChartPosition:
     sign: str
     sign_degree: float
     longitude: float
-    retrograde: bool = False
+    retrograde: bool | None = None
+    point_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,11 +1,11 @@
 from dataclasses import replace
 from datetime import UTC, datetime
-from math import atan2, cos, degrees, radians, sin
+from math import atan2, cos, degrees, dist, radians, sin
 import os
 import re
 from xml.etree import ElementTree
 
-from PyQt6.QtCore import QDate, QPoint, QSettings, Qt, QTime, QTimer
+from PyQt6.QtCore import QDate, QPoint, QPointF, QSettings, Qt, QTime, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QLabel, QLineEdit,
@@ -23,6 +23,8 @@ from astroshem.ui.chart_view import ChartView
 from astroshem.ui.main_window import MainWindow
 from astroshem.ui.style import DARK_STYLE
 from astroshem.ui.subject_dialog import SubjectDialog
+from astroshem.ui.wheel_svg import KERYKEION, SVG, WheelSvg
+from astroshem.zodiac import format_sign_degree
 
 
 @pytest.fixture(scope="session")
@@ -125,6 +127,133 @@ def test_clicking_a_filtered_angel_expands_its_details(application):
     assert angel.isExpanded()
     assert "Gemini · sector 5 of 6" in tree.itemWidget(angel.child(0), 0).text()
     assert window.findChild(ChartView)._selected == 17
+    window.close()
+
+
+def _glyph_position(wheel, center, *, ring_visible=True):
+    scale = min(wheel.width(), wheel.height()) / (122 if ring_visible else 104)
+    x, y = center
+    return QPointF(wheel.width() / 2 + (x - 50) * scale, wheel.height() / 2 + (y - 50) * scale)
+
+
+@pytest.mark.parametrize(
+    ("point_id", "ring_visible"),
+    [("Sun", True), ("True_North_Lunar_Node", True), ("Ascendant", False), ("Medium_Coeli", False)],
+)
+def test_chart_point_hover_and_click_open_linked_angel(application, point_id, ring_visible):
+    catalog = load_catalog()
+    window = MainWindow(catalog)
+    window.show()
+    chart = calculate_chart(ChartRequest(datetime(2026, 11, 21, 10, tzinfo=UTC), BERLIN))
+    window.set_chart(chart)
+    if not ring_visible:
+        window.resize(1050, 710)
+        window.findChild(QCheckBox).setChecked(False)
+    tabs = window.findChild(QTabWidget)
+    tabs.widget(1).findChild(QLineEdit).setText("no matching angels")
+    application.processEvents()
+
+    wheel = window.findChild(ChartView)
+    position = next(row for row in chart.positions if row.point_id == point_id)
+    center = WheelSvg(chart.wheel_svg).glyph_centers()[point_id]
+    target = _glyph_position(wheel, center, ring_visible=ring_visible).toPoint()
+    QTest.mouseMove(wheel, wheel.rect().center())
+    QTest.mouseMove(wheel, target)
+    tooltip = f"{position.label} · {format_sign_degree(position.sign_degree)} {position.sign}"
+    if point_id in ("Sun", "True_North_Lunar_Node"):
+        assert position.retrograde is not None
+        tooltip += " · Retrograde" if position.retrograde else " · Direct"
+    assert wheel.toolTip() == tooltip
+    assert wheel._hovered_point.position == position
+    assert wheel._selected_point is None
+
+    QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=target)
+    QTest.mouseMove(wheel, wheel.rect().center())
+    assert wheel.toolTip() == ""
+    assert wheel._hovered_point is None
+    assert wheel._selected_point.position == position
+    angel = catalog.at_longitude(position.longitude)
+    assert tabs.tabText(tabs.currentIndex()) == "Shem angels"
+    row = tabs.currentWidget().findChild(QTreeWidget).currentItem()
+    assert row.data(0, Qt.ItemDataRole.UserRole) == angel.number
+    assert row.isExpanded() and wheel._selected == angel.number
+    assert window.findChild(QCheckBox).isChecked() == ring_visible
+    window.close()
+
+
+@pytest.mark.parametrize(("longitude", "angel_number"), [(4.99999, 1), (5.0, 2)])
+def test_point_click_uses_unrounded_longitude_even_without_aspects(application, longitude, angel_number):
+    chart = calculate_chart(ChartRequest(datetime(2026, 11, 21, 10, tzinfo=UTC), BERLIN))
+    points = tuple(
+        replace(point, longitude=longitude, sign_degree=longitude, sign="Aries")
+        if point.point_id == "Sun" else point for point in chart.positions
+    )
+    root = ElementTree.fromstring(chart.wheel_svg)
+    aspect_core = next(group for group in root.iter(SVG + "g") if group.get(KERYKEION + "node") == "AspectCore")
+    for group in list(aspect_core):
+        if "Sun" in (group.get(KERYKEION + "from"), group.get(KERYKEION + "to")):
+            aspect_core.remove(group)
+    chart = replace(chart, positions=points, wheel_svg=ElementTree.tostring(root))
+    window = MainWindow(load_catalog())
+    window.set_chart(chart)
+    window.show()
+    application.processEvents()
+    wheel = window.findChild(ChartView)
+    center = WheelSvg(chart.wheel_svg).glyph_centers()["Sun"]
+    target = _glyph_position(wheel, center).toPoint()
+    QTest.mouseMove(wheel, wheel.rect().center())
+    QTest.mouseMove(wheel, target)
+    assert "5°00′00″ Aries" in wheel.toolTip()
+    QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=target)
+    assert wheel._selected == angel_number
+    assert wheel._selected_point.position.point_id == "Sun"
+    assert wheel._emphasized_wheel is None
+    window.close()
+
+
+def test_crowded_glyphs_pick_nearest_and_clear_selection(application):
+    chart = calculate_chart(ChartRequest(datetime(2026, 11, 21, 10, tzinfo=UTC), BERLIN))
+    window = MainWindow(load_catalog())
+    window.set_chart(chart)
+    window.show()
+    application.processEvents()
+    wheel = window.findChild(ChartView)
+    centers = WheelSvg(chart.wheel_svg).glyph_centers()
+    neptune = centers["Neptune"]
+    saturn = centers["Saturn"]
+    assert dist(neptune, saturn) < 4.9  # The 2.45-unit hit areas overlap.
+    for fraction, expected in ((0.45, "Neptune"), (0.55, "Saturn")):
+        x = neptune[0] + fraction * (saturn[0] - neptune[0])
+        y = neptune[1] + fraction * (saturn[1] - neptune[1])
+        point = wheel._point_at(_glyph_position(wheel, (x, y)))
+        assert point.position.point_id == expected
+
+    target = _glyph_position(wheel, centers["Sun"]).toPoint()
+    angels = window.findChild(QTreeWidget)
+    QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=target)
+    renderer = wheel._emphasized_wheel
+    assert renderer is not None
+    QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=target)
+    assert wheel._emphasized_wheel is renderer
+
+    for clear_with in ("other angel", "escape", "empty wheel", "filter", "new chart"):
+        QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=target)
+        assert wheel._selected_point.position.point_id == "Sun"
+        assert wheel._emphasized_wheel.isValid()
+        if clear_with == "other angel":
+            QTest.keyClick(angels, Qt.Key.Key_Down)
+        elif clear_with == "escape":
+            entry = angels.currentItem()
+            QTest.keyClick(angels, Qt.Key.Key_Escape)
+            assert angels.currentItem() is entry
+        elif clear_with == "empty wheel":
+            QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=wheel.rect().center())
+        elif clear_with == "filter":
+            angels.parentWidget().findChild(QLineEdit).setText("no matching angels")
+        else:
+            window.set_chart(chart)
+        assert wheel._selected_point is None
+        assert wheel._emphasized_wheel is None
     window.close()
 
 
