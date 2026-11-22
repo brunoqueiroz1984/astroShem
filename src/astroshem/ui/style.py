@@ -24,6 +24,7 @@ QPushButton, QLineEdit, QDoubleSpinBox {
     min-height: 22px;
 }
 QPushButton:hover { background: #263753; }
+QPushButton#deleteSubject { padding: 2px 10px; }
 QToolButton#navigationMenu {
     background: #19253b;
     border: 1px solid #435574;

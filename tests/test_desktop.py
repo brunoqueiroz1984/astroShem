@@ -8,7 +8,7 @@ from xml.etree import ElementTree
 from PyQt6.QtCore import QDate, QPoint, QPointF, QSettings, Qt, QTime, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QLabel, QLineEdit,
+    QApplication, QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QLabel, QLineEdit, QMessageBox,
     QPushButton, QTableWidget, QTabWidget, QTimeEdit, QToolButton, QTreeWidget,
 )
 import pytest
@@ -21,6 +21,8 @@ from astroshem.settings import load_location
 from astroshem.shem.catalog import load_catalog
 from astroshem.subjects import SubjectRepository, SubjectStoreError
 from astroshem.ui.chart_view import ChartView
+from astroshem.ui.date_time_dialog import DateTimeDialog
+from astroshem.ui.location_dialog import LocationDialog
 from astroshem.ui.main_window import MainWindow
 from astroshem.ui.style import DARK_STYLE
 from astroshem.ui.subject_dialog import SubjectDialog
@@ -458,13 +460,16 @@ def test_change_date_resolves_dst_and_keeps_the_instant_when_relocating(applicat
     window.close()
 
 
-def _with_subject_dialog(application, window, interact):
+def _with_modal_dialog(application, activate, dialog_type, interact):
     errors = []
+    opened = False
 
     def run():
+        nonlocal opened
         dialog = application.activeModalWidget()
         try:
-            assert isinstance(dialog, SubjectDialog)
+            assert isinstance(dialog, dialog_type)
+            opened = True
             interact(dialog)
         except Exception as error:
             errors.append(error)
@@ -472,10 +477,21 @@ def _with_subject_dialog(application, window, interact):
             if dialog is not None and dialog.isVisible():
                 dialog.reject()
 
-    QTimer.singleShot(0, run)
-    window.findChild(QPushButton, "saveChart").click()
+    timer = QTimer()
+    timer.setSingleShot(True)
+    timer.timeout.connect(run)
+    timer.start(0)
+    try:
+        activate()
+    finally:
+        timer.stop()
     if errors:
         raise errors[0]
+    assert opened
+
+
+def _with_subject_dialog(application, window, interact):
+    _with_modal_dialog(application, window.findChild(QPushButton, "saveChart").click, SubjectDialog, interact)
 
 
 def _choose_page(window, text):
@@ -486,6 +502,10 @@ def _choose_page(window, text):
 
 def _dialog_button(dialog, text):
     return next(button for button in dialog.findChildren(QPushButton) if button.text() == text)
+
+
+def _delete_button(table, row):
+    return table.cellWidget(row, 5).findChild(QPushButton, "deleteSubject")
 
 
 def test_subjects_save_restart_search_open_and_edit(application, tmp_path, monkeypatch):
@@ -546,8 +566,8 @@ def test_subjects_save_restart_search_open_and_edit(application, tmp_path, monke
     assert table.rowCount() == 0 and not view.isEnabled()
     search.setText("aD")
     assert table.rowCount() == 2
-    assert [table.horizontalHeaderItem(i).text() for i in range(5)] == [
-        "Name", "Birth date/time", "Timezone", "Notes", "Tags",
+    assert [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())] == [
+        "Name", "Birth date/time", "Timezone", "Notes", "Tags", "Actions",
     ]
     assert [table.item(0, i).text() for i in range(5)] == [
         "Ada", "2024-10-27 02:30:00", "Europe/Berlin", "", "",
@@ -598,6 +618,148 @@ def test_subjects_save_restart_search_open_and_edit(application, tmp_path, monke
     QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=second_row)
     QTest.mouseDClick(table.viewport(), Qt.MouseButton.LeftButton, pos=second_row)
     assert title.text() == "Ada Lovelace’s natal chart"
+    window.close()
+
+
+def test_delete_subject_targets_its_row_and_preserves_filtered_library(application, tmp_path):
+    repository = SubjectRepository(tmp_path / "subjects.sqlite3")
+    instant = datetime(2024, 10, 27, 1, 30, tzinfo=UTC)
+    first = repository.create("Ada", ChartRequest(instant, BERLIN))
+    second = repository.create("Ada", ChartRequest(instant.replace(day=28), BERLIN))
+    unrelated = repository.create("Grace", ChartRequest(instant, BERLIN))
+    window = MainWindow(load_catalog())
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    controller = app.ChartController(window, settings, repository)
+    window.show()
+    controller.open_subject(second.id)
+    _choose_page(window, "Subjects")
+    table = window.findChild(QTableWidget, "subjectsTable")
+    search = window.findChild(QLineEdit, "subjectSearch")
+    search.setText("aD")
+    table.setCurrentCell(1, 0)
+    table.setFocus()
+    application.processEvents()
+    first_delete = _delete_button(table, 0)
+    QTest.keyClick(table, Qt.Key.Key_Tab)
+    assert first_delete.hasFocus()
+
+    def check_default(dialog):
+        assert dialog.windowTitle() == "Delete subject?"
+        assert dialog.text().startswith("Delete Ada from Subjects?")
+        assert "2024-10-27 02:30:00 (UTC+01:00)" in dialog.text()
+        assert "Europe/Berlin\nBerlin" in dialog.text()
+        assert "permanently" in dialog.informativeText()
+        assert dialog.defaultButton() is dialog.button(QMessageBox.StandardButton.Cancel)
+        QTest.keyClick(dialog, Qt.Key.Key_Return)
+
+    _with_modal_dialog(
+        application, lambda: QTest.keyClick(first_delete, Qt.Key.Key_Return), QMessageBox, check_default,
+    )
+    _with_modal_dialog(
+        application, first_delete.click, QMessageBox, lambda dialog: QTest.keyClick(dialog, Qt.Key.Key_Escape),
+    )
+    _with_modal_dialog(application, first_delete.click, QMessageBox, lambda dialog: dialog.close())
+    assert window.subjects.isVisible()
+    assert repository.get(first.id) == first
+    assert table.rowCount() == 2
+
+    def confirm(dialog):
+        _dialog_button(dialog, "Delete subject").click()
+
+    _with_modal_dialog(
+        application, lambda: QTest.mouseClick(first_delete, Qt.MouseButton.LeftButton), QMessageBox, confirm,
+    )
+    assert window.subjects.isVisible() and search.text() == "aD"
+    assert table.rowCount() == 1
+    selection, = table.selectionModel().selectedRows(0)
+    assert selection.data(Qt.ItemDataRole.UserRole) == second.id
+    reopened = SubjectRepository(repository.path)
+    assert set(reopened.list_subjects()) == {second, unrelated}
+    assert window.findChild(QLabel, "chartTitle").text() == "Ada’s natal chart"
+
+    _with_modal_dialog(application, _delete_button(table, 0).click, QMessageBox, confirm)
+    assert table.rowCount() == 0 and search.text() == "aD"
+    empty = window.subjects.findChild(QLabel, "mutedLabel")
+    assert empty.isVisible() and empty.text() == "No subjects match your search."
+    assert not window.findChild(QPushButton, "viewSubject").isEnabled()
+    assert reopened.list_subjects() == (unrelated,)
+    window.close()
+
+
+def test_delete_open_subject_keeps_unsaved_chart_and_remembered_location(application, tmp_path, monkeypatch):
+    repository = SubjectRepository(tmp_path / "subjects.sqlite3")
+    tokyo = Location("Tokyo", 35.6762, 139.6503, "Asia/Tokyo")
+    birth = ChartRequest(datetime(1990, 6, 5, 10, tzinfo=UTC), tokyo)
+    subject = repository.create("Elena", birth)
+    window = MainWindow(load_catalog())
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    controller = app.ChartController(window, settings, repository)
+    window.show()
+    controller.open_subject(subject.id)
+    title = window.findChild(QLabel, "chartTitle")
+    time = window.findChild(QLabel, "chartTime").text()
+    location = window.findChild(QLabel, "chartLocation").text()
+    save = window.findChild(QPushButton, "saveChart")
+    _choose_page(window, "Subjects")
+    table = window.findChild(QTableWidget, "subjectsTable")
+    table.selectRow(0)
+    error = window.subjects.findChild(QLabel, "subjectLibraryError")
+
+    def confirm(dialog):
+        _dialog_button(dialog, "Delete subject").click()
+
+    def fail_write(subject_id):
+        assert subject_id == subject.id
+        raise SubjectStoreError("The database is unavailable.")
+
+    def fail_calculation(request):
+        pytest.fail("Deleting a subject should reuse the rendered chart.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(repository, "delete", fail_write)
+        _with_modal_dialog(application, _delete_button(table, 0).click, QMessageBox, confirm)
+    assert error.isVisible() and "database is unavailable" in error.text()
+    assert table.selectedItems() and repository.get(subject.id) == subject
+    assert title.text() == "Elena’s natal chart" and save.text() == "Edit chart"
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "calculate_chart", fail_calculation)
+        _with_modal_dialog(application, _delete_button(table, 0).click, QMessageBox, confirm)
+    assert repository.list_subjects() == ()
+    assert window.subjects.isVisible() and error.isHidden()
+    empty = window.subjects.findChild(QLabel, "mutedLabel")
+    assert empty.isVisible() and empty.text() == "No saved subjects yet."
+
+    _choose_page(window, "Home")
+    assert title.text() == "Sky chart" and save.text() == "Save chart"
+    assert window.findChild(QLabel, "chartTime").text() == time
+    assert window.findChild(QLabel, "chartLocation").text() == location
+    change_date = _dialog_button(window, "Change date")
+    change_location = _dialog_button(window, "Change location")
+    assert change_date.isVisible() and change_location.isVisible()
+
+    def check_location(dialog):
+        assert dialog.findChild(QLineEdit, "locationName").text() == "Tokyo"
+        assert dialog.findChild(QLineEdit, "locationTimeZone").text() == "Asia/Tokyo"
+
+    _with_modal_dialog(application, change_location.click, LocationDialog, check_location)
+    _with_modal_dialog(application, change_date.click, DateTimeDialog, lambda dialog: _dialog_button(dialog, "Apply").click())
+    assert window.findChild(QLabel, "chartLocation").text() == location
+
+    def save_again(dialog):
+        check_location(dialog)
+        name = dialog.findChild(QLineEdit, "subjectName")
+        assert not name.text()
+        name.setText("Elena")
+        _dialog_button(dialog, "Save chart").click()
+
+    _with_subject_dialog(application, window, save_again)
+    saved, = repository.list_subjects()
+    assert saved.id != subject.id and saved.birth == birth
+    window.findChild(QPushButton, "nowButton").click()
+    assert title.text() == "Current sky"
+    assert "Berlin" in window.findChild(QLabel, "chartLocation").text()
+    assert load_location(settings) == BERLIN
     window.close()
 
 

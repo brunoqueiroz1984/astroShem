@@ -205,6 +205,17 @@ class MainWindow(QMainWindow):
 
         self._wheel.set_chart(prepared.wheel, chart)
         self._details.set_chart(chart, prepared.grid)
+        self._set_chart_mode(is_current=is_current, subject_name=subject_name)
+        self._time.setText(f"{local_time:%a, %d %b %Y · %H:%M:%S} (UTC{offset})")
+        self._location.setText(f"{location_name}   ·   {latitude}, {longitude}   ·   {location.time_zone}")
+        self._has_chart = True
+        self._message.hide()
+
+    def detach_subject_chart(self) -> None:
+        self._set_chart_mode(is_current=False, subject_name=None)
+
+    def _set_chart_mode(self, *, is_current: bool, subject_name: str | None) -> None:
+        saved = subject_name is not None
         title = "Current sky" if is_current else "Sky chart"
         if saved:
             title = f"{subject_name}’s natal chart"
@@ -213,10 +224,6 @@ class MainWindow(QMainWindow):
         self._save_button.setEnabled(True)
         self._date_button.setVisible(not saved)
         self._location_button.setVisible(not saved)
-        self._time.setText(f"{local_time:%a, %d %b %Y · %H:%M:%S} (UTC{offset})")
-        self._location.setText(f"{location_name}   ·   {latitude}, {longitude}   ·   {location.time_zone}")
-        self._has_chart = True
-        self._message.hide()
 
     def _open_angel(self, number: int) -> None:
         self._tabs.setCurrentWidget(self._shem)

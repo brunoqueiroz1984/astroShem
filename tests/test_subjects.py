@@ -33,6 +33,21 @@ def test_subject_repository_round_trips_birth_data_and_keeps_stable_ids(tmp_path
     assert len(reopened.list_subjects()) == 2
 
 
+def test_delete_subject_commits_by_id_and_reports_missing_records(tmp_path):
+    path = tmp_path / "subjects.sqlite3"
+    repository = SubjectRepository(path)
+    birth = ChartRequest(datetime(2024, 10, 27, 1, 30, tzinfo=UTC), BERLIN)
+    first = repository.create("Ada", birth)
+    second = repository.create("Ada", birth)
+
+    repository.delete(first.id)
+    reopened = SubjectRepository(path)
+    assert reopened.list_subjects() == (second,)
+    with pytest.raises(SubjectStoreError, match="no longer"):
+        reopened.delete(first.id)
+    assert reopened.list_subjects() == (second,)
+
+
 def test_newer_schema_is_reported_without_modifying_it(tmp_path):
     path = tmp_path / "subjects.sqlite3"
     connection = sqlite3.connect(path)

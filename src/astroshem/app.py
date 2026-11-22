@@ -38,6 +38,7 @@ class ChartController(QObject):
         window.save_chart_requested.connect(self.edit_subject)
         window.subjects_requested.connect(self.load_subjects)
         window.subjects.view_requested.connect(self.open_subject)
+        window.subjects.delete_requested.connect(self.delete_subject)
 
     @pyqtSlot()
     def refresh(self) -> None:
@@ -48,11 +49,12 @@ class ChartController(QObject):
         request = self._last_request or ChartRequest(datetime.now(UTC).replace(microsecond=0), self._location)
         dialog = DateTimeDialog(request, self._window)
         if dialog.exec() == QDialog.DialogCode.Accepted and dialog.selected_instant is not None:
-            self._load_chart(self._location, dialog.selected_instant)
+            self._load_chart(request.location, dialog.selected_instant)
 
     @pyqtSlot()
     def edit_location(self) -> None:
-        dialog = LocationDialog(self._location, self._window)
+        location = self._last_request.location if self._last_request is not None else self._location
+        dialog = LocationDialog(location, self._window)
         if dialog.exec() == QDialog.DialogCode.Accepted and dialog.selected_location is not None:
             self.apply_location(dialog.selected_location)
 
@@ -100,6 +102,21 @@ class ChartController(QObject):
             self._window.subjects.show_error(f"Unable to open the natal chart. {error}")
             return
         self._show_subject(subject, prepared)
+
+    @pyqtSlot(str)
+    def delete_subject(self, subject_id: str) -> None:
+        try:
+            self._subjects.delete(subject_id)
+        except SubjectStoreError as error:
+            self._window.subjects.show_error(str(error))
+            return
+
+        self._window.subjects.remove_subject(subject_id)
+        subject = self._active_subject
+        if subject is not None and subject.id == subject_id:
+            self._active_subject = None
+            self._selected_instant = subject.birth.instant_utc
+            self._window.detach_subject_chart()
 
     @pyqtSlot()
     def edit_subject(self) -> None:

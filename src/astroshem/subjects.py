@@ -118,3 +118,9 @@ class SubjectRepository:
                 (*self._values(subject), subject_id),
             )
             return self._get(connection, subject_id)
+
+    def delete(self, subject_id: str) -> None:
+        with self._connection() as connection:
+            deleted = connection.execute("DELETE FROM subjects WHERE id = ?", (subject_id,))
+            if deleted.rowcount == 0:
+                raise SubjectStoreError("This subject is no longer in the library.")
