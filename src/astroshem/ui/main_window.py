@@ -42,7 +42,7 @@ class MainWindow(QMainWindow):
         layout.setSpacing(14)
 
         home_header = QWidget()
-        header, ring_toggle = self._build_header()
+        header, shem_toggle, decan_toggle = self._build_header()
         home_header.setLayout(header)
         subjects_header = QLabel("Subjects")
         subjects_header.setObjectName("subjectsTitle")
@@ -69,14 +69,15 @@ class MainWindow(QMainWindow):
         home_layout.addWidget(self._message)
 
         home_layout.addWidget(self._build_main_content(catalog), 1)
-        clear_point = QShortcut(QKeySequence(Qt.Key.Key_Escape), self._home)
-        clear_point.activated.connect(self._wheel.clear_point_selection)
+        clear_wheel = QShortcut(QKeySequence(Qt.Key.Key_Escape), self._home)
+        clear_wheel.activated.connect(self._wheel.clear_wheel_selection)
         self.subjects = SubjectsPage()
         self._pages = QStackedWidget()
         self._pages.addWidget(self._home)
         self._pages.addWidget(self.subjects)
         layout.addWidget(self._pages, 1)
-        ring_toggle.toggled.connect(self._wheel.set_ring_visible)
+        shem_toggle.toggled.connect(self._wheel.set_ring_visible)
+        decan_toggle.toggled.connect(self._wheel.set_decans_visible)
         self._has_chart = False
 
     def _build_navigation_button(self) -> QToolButton:
@@ -102,7 +103,7 @@ class MainWindow(QMainWindow):
         self._pages.setCurrentWidget(self.subjects)
         self.subjects_requested.emit()
 
-    def _build_header(self) -> tuple[QHBoxLayout, QCheckBox]:
+    def _build_header(self) -> tuple[QHBoxLayout, QCheckBox, QCheckBox]:
         self._title = QLabel("Current sky")
         self._title.setObjectName("chartTitle")
         self._title.setTextFormat(Qt.TextFormat.PlainText)
@@ -119,20 +120,25 @@ class MainWindow(QMainWindow):
         self._save_button.setObjectName("saveChart")
         self._save_button.setEnabled(False)
         self._save_button.clicked.connect(self.save_chart_requested)
-        ring_toggle = QCheckBox("Shem ring")
-        ring_toggle.setChecked(True)
+        shem_toggle = QCheckBox("Shem ring")
+        shem_toggle.setObjectName("shemRingToggle")
+        shem_toggle.setChecked(True)
+        decan_toggle = QCheckBox("Decan ring")
+        decan_toggle.setObjectName("decanRingToggle")
+        decan_toggle.setToolTip("Show Chaldean faces and their planetary rulers")
 
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(10)
         header.addWidget(self._title, 1)
-        header.addWidget(ring_toggle)
+        header.addWidget(shem_toggle)
+        header.addWidget(decan_toggle)
         header.addSpacing(8)
         header.addWidget(self._location_button)
         header.addWidget(self._date_button)
         header.addWidget(self._save_button)
         header.addWidget(now_button)
-        return header, ring_toggle
+        return header, shem_toggle, decan_toggle
 
     def _build_chart_metadata(self) -> QVBoxLayout:
         self._time = QLabel("Calculating current chart…")
@@ -156,6 +162,7 @@ class MainWindow(QMainWindow):
         self._tabs.addTab(self._details, "Chart details")
         self._tabs.addTab(self._shem, "Shem angels")
         self._wheel.angel_clicked.connect(self._open_angel)
+        self._wheel.angel_clear_requested.connect(self._shem.clear_angel)
         self._shem.angel_changed.connect(self._wheel.set_selected_angel)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)

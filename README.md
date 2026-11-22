@@ -19,6 +19,8 @@ Use **Change date** to pick a date and time in the chart location’s time zone,
 
 Hover over the Shem ring to see a sector’s angel. Click a sector to open its entry, or open **Shem angels** to search by name or number. Catalog selection highlights the matching sector when the ring is visible.
 
+Check **Decan ring** to show the 36 Chaldean faces and their planetary rulers. Hover over a decan for its ruler and degree range. Click a decan to select it, or select a chart glyph or Shem angel to highlight its corresponding decan.
+
 Hover over a chart glyph to see its zodiac position. Click it to highlight the point and its aspects and open the associated angel. Press **Esc** to clear the point highlight.
 
 ## Saved natal charts

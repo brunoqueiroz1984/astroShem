@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
 import pytest
 
 from astroshem import app
+from astroshem.astrology.decans import face_at_longitude
 from astroshem.astrology.kerykeion_adapter import calculate_chart
 from astroshem.astrology.models import BERLIN, ChartRequest, Location
 from astroshem.settings import load_location
@@ -104,9 +105,71 @@ def test_shem_selection_follows_svg_rotation_after_resize(application, hour, win
     assert not vehuiah.isExpanded()
     assert "יליאל" in angels.itemWidget(jeliel.child(0), 0).text()
     assert wheel._selected == 2
-    window.findChild(QCheckBox).setChecked(False)
+    window.findChild(QCheckBox, "shemRingToggle").setChecked(False)
     QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=aries_sector)
     assert wheel._selected == 2
+    window.close()
+
+
+def test_decan_ring_toggles_and_highlights_linked_selections(application):
+    window = MainWindow(load_catalog())
+    chart = calculate_chart(ChartRequest(datetime(2026, 11, 20, 16, tzinfo=UTC), BERLIN))
+    window.set_chart(chart)
+    window.show()
+    application.processEvents()
+    wheel = window.findChild(ChartView)
+    angels = window.findChild(QTreeWidget)
+    decans = window.findChild(QCheckBox, "decanRingToggle")
+    shem = window.findChild(QCheckBox, "shemRingToggle")
+    aries_angle = _aries_angle_in_svg(chart.wheel_svg)
+
+    def at(longitude, radius, outer_radius):
+        angle = radians(aries_angle + longitude)
+        pixel_radius = radius * min(wheel.width(), wheel.height()) / (2 * (outer_radius + 2))
+        return QPointF(
+            wheel.width() / 2 + pixel_radius * cos(angle),
+            wheel.height() / 2 - pixel_radius * sin(angle),
+        ).toPoint()
+
+    def fill_at(position):
+        image = wheel.grab().toImage()
+        return image.pixelColor(position * image.devicePixelRatio()).name()
+
+    assert not decans.isChecked()
+    QTest.mouseClick(decans, Qt.MouseButton.LeftButton)
+    assert decans.isChecked() and shem.isChecked()
+
+    # The second 5° Shem sector shares the first 10° Aries decan.
+    QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=at(7.5, 63.5, 67))
+    assert angels.currentItem().data(0, Qt.ItemDataRole.UserRole) == 2
+    assert wheel._highlighted_face() is face_at_longitude(0)
+    assert fill_at(at(2.5, 57, 67)) == "#c49d62"
+
+    target = at(15, 55, 67)
+    QTest.mouseMove(wheel, wheel.rect().center())
+    QTest.mouseMove(wheel, target)
+    assert wheel.toolTip() == "Sun · 10°–20° Aries"
+    QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=target)
+    assert angels.currentItem() is None and not angels.selectedItems()
+    assert wheel._highlighted_face() is face_at_longitude(10)
+
+    shem.setChecked(False)
+    window.resize(1090, 740)
+    application.processEvents()
+    assert fill_at(at(12.5, 57, 58)) == "#c49d62"
+    QTest.mouseClick(decans, Qt.MouseButton.LeftButton)
+    assert not decans.isChecked() and not shem.isChecked()
+    QTest.mouseClick(decans, Qt.MouseButton.LeftButton)
+    assert fill_at(at(12.5, 57, 58)) == "#c49d62"
+
+    sun = next(point for point in chart.positions if point.point_id == "Sun")
+    sun_center = WheelSvg(chart.wheel_svg).glyph_centers()["Sun"]
+    scale = min(wheel.width(), wheel.height()) / 120
+    x, y = sun_center
+    glyph = QPointF(wheel.width() / 2 + (x - 50) * scale, wheel.height() / 2 + (y - 50) * scale)
+    QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=glyph.toPoint())
+    assert angels.currentItem().isExpanded()
+    assert wheel._highlighted_face() is face_at_longitude(sun.longitude)
     window.close()
 
 
@@ -148,7 +211,7 @@ def test_chart_point_hover_and_click_open_linked_angel(application, point_id, ri
     window.set_chart(chart)
     if not ring_visible:
         window.resize(1050, 710)
-        window.findChild(QCheckBox).setChecked(False)
+        window.findChild(QCheckBox, "shemRingToggle").setChecked(False)
     tabs = window.findChild(QTabWidget)
     tabs.widget(1).findChild(QLineEdit).setText("no matching angels")
     application.processEvents()
@@ -177,7 +240,7 @@ def test_chart_point_hover_and_click_open_linked_angel(application, point_id, ri
     row = tabs.currentWidget().findChild(QTreeWidget).currentItem()
     assert row.data(0, Qt.ItemDataRole.UserRole) == angel.number
     assert row.isExpanded() and wheel._selected == angel.number
-    assert window.findChild(QCheckBox).isChecked() == ring_visible
+    assert window.findChild(QCheckBox, "shemRingToggle").isChecked() == ring_visible
     window.close()
 
 

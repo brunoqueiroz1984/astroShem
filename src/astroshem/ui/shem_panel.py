@@ -62,6 +62,9 @@ class ShemPanel(QWidget):
         self._scroll_to_header(item)
         self._list.setFocus()
 
+    def clear_angel(self) -> None:
+        self._list.setCurrentItem(None)
+
     def _filter(self, query: str) -> None:
         previous = self._list.currentItem()
         previous_number = previous.data(0, Qt.ItemDataRole.UserRole) if previous else None
