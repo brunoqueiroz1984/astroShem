@@ -214,6 +214,10 @@ class MainWindow(QMainWindow):
     def detach_subject_chart(self) -> None:
         self._set_chart_mode(is_current=False, subject_name=None)
 
+    def update_subject_title(self, subject_name: str) -> None:
+        self._set_chart_mode(is_current=False, subject_name=subject_name)
+        self._message.hide()
+
     def _set_chart_mode(self, *, is_current: bool, subject_name: str | None) -> None:
         saved = subject_name is not None
         title = "Current sky" if is_current else "Sky chart"

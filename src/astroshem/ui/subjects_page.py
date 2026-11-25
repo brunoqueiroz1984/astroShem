@@ -1,11 +1,92 @@
 from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
-from PyQt6.QtGui import QKeySequence, QShortcut
+from PyQt6.QtGui import QActionGroup, QKeySequence, QResizeEvent, QShortcut
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QHeaderView, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QDialog, QDialogButtonBox, QHeaderView, QHBoxLayout, QLabel, QLineEdit, QMenu,
+    QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem, QToolButton,
+    QVBoxLayout, QWidget,
 )
 
-from ..subjects import Subject
+from ..subjects import Subject, tag_key
+
+
+class _MetadataPreview(QWidget):
+    def __init__(self, subject: Subject, section: str) -> None:
+        super().__init__()
+        self.setObjectName("subjectMetadataPreview")
+        self._section = section
+        self._subject_name = subject.name
+        self._tags = subject.tags if section == "Tags" else ()
+        self._full_text = "\n".join(self._tags) if self._tags else subject.notes
+        if self._tags:
+            self._one_line = ", ".join(self._tags)
+            self._has_more_lines = False
+        else:
+            lines = self._full_text.splitlines()
+            self._one_line = lines[0] if lines else ""
+            self._has_more_lines = self._full_text != self._one_line
+
+        self._label = QLabel()
+        self._label.setTextFormat(Qt.TextFormat.PlainText)
+        self._label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._more = QToolButton()
+        self._more.setObjectName("showSubjectMetadata")
+        self._more.setText("…")
+        self._more.setAccessibleName(
+            f"Show all {section.lower()} for {subject.name}, {subject.birth.local_time:%Y-%m-%d %H:%M:%S}"
+        )
+        self._more.setToolTip(f"Show all {section.lower()}")
+        self._more.setFixedSize(26, 24)
+        self._more.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._more.clicked.connect(self._open_full_text)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(5, 0, 4, 0)
+        layout.setSpacing(4)
+        layout.addWidget(self._label, 1)
+        layout.addWidget(self._more)
+        self._update_preview()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._update_preview()
+
+    def _update_preview(self) -> None:
+        layout = self.layout()
+        margins = layout.contentsMargins()
+        width = self.width() - margins.left() - margins.right()
+        metrics = self._label.fontMetrics()
+        overflowing = self._has_more_lines or metrics.horizontalAdvance(self._one_line) > width
+        self._more.setVisible(overflowing)
+        if not overflowing:
+            self._label.setText(self._one_line)
+            return
+        width = max(0, width - self._more.width() - layout.spacing())
+        if self._tags:
+            visible: list[str] = []
+            for tag in self._tags:
+                if metrics.horizontalAdvance(", ".join([*visible, tag])) <= width:
+                    visible.append(tag)
+            self._label.setText(", ".join(visible))
+        else:
+            self._label.setText(metrics.elidedText(self._one_line, Qt.TextElideMode.ElideRight, width))
+
+    def _open_full_text(self) -> None:
+        dialog = QDialog(self.window())
+        dialog.setWindowTitle(f"{self._section} for {self._subject_name}")
+        dialog.resize(460, 320)
+        text = QPlainTextEdit(self._full_text)
+        text.setAccessibleName(f"Full {self._section.lower()}")
+        text.setReadOnly(True)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(text)
+        layout.addWidget(buttons)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+            self.window().activateWindow()
+            self._more.setFocus(Qt.FocusReason.PopupFocusReason)
 
 
 class SubjectsPage(QWidget):
@@ -15,6 +96,7 @@ class SubjectsPage(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self._subjects: dict[str, Subject] = {}
+        self._search_tags = False
         self._search = QLineEdit()
         self._search.setObjectName("subjectSearch")
         self._search.setAccessibleName("Search subjects by name")
@@ -22,12 +104,25 @@ class SubjectsPage(QWidget):
         self._search.setClearButtonEnabled(True)
         self._search.textChanged.connect(lambda: self._update_rows())
 
+        filter_button = QPushButton("Filter")
+        filter_button.setObjectName("subjectFilter")
+        filter_menu = QMenu(filter_button)
+        modes = QActionGroup(filter_menu)
+        for title, search_tags in (("Name", False), ("Tag", True)):
+            action = filter_menu.addAction(title)
+            action.setCheckable(True)
+            action.setChecked(not search_tags)
+            modes.addAction(action)
+            action.triggered.connect(lambda checked=False, search_tags=search_tags: self._set_search_mode(search_tags))
+        filter_button.setMenu(filter_menu)
+
         self._view = QPushButton("View chart")
         self._view.setObjectName("viewSubject")
         self._view.clicked.connect(self._open_selection)
         self._view.setEnabled(False)
         controls = QHBoxLayout()
         controls.addWidget(self._search, 1)
+        controls.addWidget(filter_button)
         controls.addWidget(self._view)
 
         self._error = QLabel()
@@ -95,11 +190,31 @@ class SubjectsPage(QWidget):
         rows = self._table.selectionModel().selectedRows(0)
         return rows[0].data(Qt.ItemDataRole.UserRole) if rows else None
 
+    def _set_search_mode(self, search_tags: bool) -> None:
+        if search_tags == self._search_tags:
+            return
+        self._search_tags = search_tags
+        field = "tag" if search_tags else "name"
+        self._search.setPlaceholderText(f"Search by {field}")
+        self._search.setAccessibleName(f"Search subjects by {field}")
+        with QSignalBlocker(self._search):
+            self._search.clear()
+        self._update_rows()
+        self._search.setFocus()
+
     def _update_rows(self, preferred_id: str | None = None) -> None:
         selected = preferred_id or self._selected_id()
-        query = self._search.text().strip().casefold()
+        if self._search_tags:
+            query = tag_key(self._search.text())
+            subjects = (
+                subject for subject in self._subjects.values()
+                if not query or any(query in tag_key(tag) for tag in subject.tags)
+            )
+        else:
+            query = self._search.text().strip().casefold()
+            subjects = (subject for subject in self._subjects.values() if query in subject.name.casefold())
         matches = sorted(
-            (subject for subject in self._subjects.values() if query in subject.name.casefold()),
+            subjects,
             key=lambda subject: (subject.name.casefold(), subject.birth.instant_utc, subject.id),
         )
         with QSignalBlocker(self._table):
@@ -117,6 +232,10 @@ class SubjectsPage(QWidget):
                     item.setToolTip(value)
                     self._table.setItem(index, column, item)
                 self._table.item(index, 0).setData(Qt.ItemDataRole.UserRole, subject.id)
+                if subject.notes:
+                    self._table.setCellWidget(index, 3, _MetadataPreview(subject, "Notes"))
+                if subject.tags:
+                    self._table.setCellWidget(index, 4, _MetadataPreview(subject, "Tags"))
                 delete = QPushButton("Delete")
                 delete.setObjectName("deleteSubject")
                 delete.setAutoDefault(True)

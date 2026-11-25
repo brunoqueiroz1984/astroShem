@@ -77,8 +77,9 @@ class DateTimeFields(QObject):
                 for label, instant in zip(("Earlier", "Later"), self._instants):
                     offset = instant.astimezone(zone).strftime("%:z")
                     self._occurrence.addItem(f"{label} occurrence (UTC{offset})")
-                if previous in self._instants:
-                    self._occurrence.setCurrentIndex(self._instants.index(previous))
+                displayed_previous = previous.replace(microsecond=0)
+                if displayed_previous in self._instants:
+                    self._occurrence.setCurrentIndex(self._instants.index(displayed_previous))
         self._form.setRowVisible(self._occurrence, len(self._instants) == 2)
         self.changed.emit()
 

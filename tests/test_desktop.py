@@ -8,8 +8,8 @@ from xml.etree import ElementTree
 from PyQt6.QtCore import QDate, QPoint, QPointF, QSettings, Qt, QTime, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QLabel, QLineEdit, QMessageBox,
-    QPushButton, QTableWidget, QTabWidget, QTimeEdit, QToolButton, QTreeWidget,
+    QApplication, QCheckBox, QComboBox, QDateEdit, QDialog, QDoubleSpinBox, QHeaderView, QLabel, QLineEdit, QMessageBox,
+    QPlainTextEdit, QPushButton, QTableWidget, QTabWidget, QTimeEdit, QToolButton, QTreeWidget,
 )
 import pytest
 
@@ -621,6 +621,200 @@ def test_subjects_save_restart_search_open_and_edit(application, tmp_path, monke
     window.close()
 
 
+def test_save_subject_notes_tags_and_cancel_an_edit(application, tmp_path):
+    repository = SubjectRepository(tmp_path / "subjects.sqlite3")
+    birth = ChartRequest(datetime(2024, 10, 27, 1, 30, tzinfo=UTC), BERLIN)
+    seed = repository.create("Seed", birth, tags=("AntiEsp", "Espionage", "eSports", "Family_2024"))
+    repository.delete(seed.id)
+    window = MainWindow(load_catalog())
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    controller = app.ChartController(window, settings, repository)
+    window.show()
+    controller.refresh()
+    notes_text = "First line\n  Second line with <b>literal text</b>"
+
+    def fill_metadata(dialog):
+        dialog.findChild(QLineEdit, "subjectName").setText("Ada")
+        notes = dialog.findChild(QPlainTextEdit, "subjectNotes")
+        notes.setPlainText(notes_text)
+        tag_input = dialog.findChild(QLineEdit, "subjectTagInput")
+        tag_input.setFocus()
+        save = _dialog_button(dialog, "Save chart")
+
+        QTest.keyClicks(tag_input, "ab-2")
+        QTest.keyClick(tag_input, Qt.Key.Key_Space)
+        assert tag_input.text() == "ab-2" and dialog.isVisible()
+        assert any("at least three letters" in label.text() for label in dialog.findChildren(QLabel, "errorLabel"))
+        tag_input.clear()
+        QTest.keyClicks(tag_input, "bad!tag")
+        save.click()
+        assert tag_input.text() == "bad!tag" and notes.toPlainText() == notes_text and dialog.isVisible()
+        tag_input.clear()
+
+        QTest.keyClicks(tag_input, "esp")
+        popup = tag_input.completer().popup()
+        model = popup.model()
+        assert popup.isVisible()
+        assert [model.index(row, 0).data() for row in range(model.rowCount())] == ["Espionage", "eSports", "AntiEsp"]
+        QTest.keyClick(popup, Qt.Key.Key_Down)
+        assert popup.currentIndex().data() == "Espionage"
+        QTest.keyClick(popup, Qt.Key.Key_Return)
+        assert not tag_input.text() and dialog.isVisible()
+
+        QTest.keyClicks(tag_input, "esp")
+        assert model.index(0, 0).data() == "eSports"
+        QTest.mouseClick(popup.viewport(), Qt.MouseButton.LeftButton, pos=popup.visualRect(model.index(0, 0)).center())
+        assert not tag_input.text() and dialog.isVisible()
+
+        QTest.keyClicks(tag_input, "esp")
+        QTest.keyClick(popup, Qt.Key.Key_Down)
+        assert popup.currentIndex().data() == "AntiEsp"
+        QTest.keyClick(popup, Qt.Key.Key_Space)
+        chips = dialog.findChildren(QPushButton, "subjectTagChip")
+        next(chip for chip in chips if chip.accessibleName() == "Remove tag esp").click()
+        QTest.keyClicks(tag_input, "anti")
+        assert popup.isVisible() and not popup.currentIndex().isValid()
+        QTest.keyClick(tag_input, Qt.Key.Key_Return)
+
+        QTest.keyClicks(tag_input, "ESPORTS")
+        QTest.keyClick(tag_input, Qt.Key.Key_Space)
+        QTest.keyClicks(tag_input, "family_2024")
+        assert repository.list_subjects() == ()
+        save.click()
+
+    _with_subject_dialog(application, window, fill_metadata)
+    subject, = SubjectRepository(repository.path).list_subjects()
+    assert subject.notes == notes_text
+    assert subject.tags == ("anti", "Espionage", "eSports", "Family_2024")
+
+    def cancel_metadata(dialog):
+        notes = dialog.findChild(QPlainTextEdit, "subjectNotes")
+        assert notes.toPlainText() == notes_text
+        assert len(dialog.findChildren(QPushButton, "subjectTagChip")) == len(subject.tags)
+        notes.clear()
+        tag_input = dialog.findChild(QLineEdit, "subjectTagInput")
+        tag_input.setFocus()
+        QTest.keyClicks(tag_input, "draft")
+        QTest.keyClick(tag_input, Qt.Key.Key_Return)
+        _dialog_button(dialog, "Cancel").click()
+
+    _with_subject_dialog(application, window, cancel_metadata)
+    assert repository.get(subject.id) == subject
+    assert "draft" not in repository.list_tags()
+    window.close()
+
+
+def test_metadata_only_edit_preserves_birth_precision_and_rendered_chart(application, tmp_path, monkeypatch):
+    repository = SubjectRepository(tmp_path / "subjects.sqlite3")
+    location = replace(BERLIN, latitude=52.520012345, longitude=13.404987654)
+    birth = ChartRequest(datetime(2024, 10, 27, 1, 30, 0, 123456, tzinfo=UTC), location)
+    subject = repository.create("Ada", birth, notes="Old note", tags=("Original",))
+    window = MainWindow(load_catalog())
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    controller = app.ChartController(window, settings, repository)
+    window.show()
+    controller.open_subject(subject.id)
+
+    def unavailable(_request):
+        raise RuntimeError("Metadata edit called the ephemeris.")
+
+    rendered = []
+    monkeypatch.setattr(app, "calculate_chart", unavailable)
+    monkeypatch.setattr(window, "display_chart", lambda *args, **kwargs: rendered.append(args))
+
+    def edit_metadata(dialog):
+        assert dialog.findChild(QComboBox).currentIndex() == 1
+        dialog.findChild(QLineEdit, "subjectName").setText("Ada Lovelace")
+        dialog.findChild(QPlainTextEdit, "subjectNotes").setPlainText("New notes\nSecond line")
+        dialog.findChild(QPushButton, "subjectTagChip").click()
+        dialog.findChild(QLineEdit, "subjectTagInput").setText("Updated")
+        _dialog_button(dialog, "Save changes").click()
+        assert not dialog.isVisible()
+
+    _with_subject_dialog(application, window, edit_metadata)
+    saved = repository.get(subject.id)
+    assert saved.birth == birth and saved.notes == "New notes\nSecond line" and saved.tags == ("Updated",)
+    assert not rendered
+    assert window.findChild(QLabel, "chartTitle").text() == "Ada Lovelace’s natal chart"
+    window.close()
+
+
+def test_subject_filter_and_metadata_previews_follow_the_correct_rows(application, tmp_path):
+    repository = SubjectRepository(tmp_path / "subjects.sqlite3")
+    birth = ChartRequest(datetime(2024, 10, 27, 1, 30, tzinfo=UTC), BERLIN)
+    first = repository.create("Ada", birth, notes="First note\nSecond line", tags=("Family_2024", "Friend", "Student"))
+    second_birth = ChartRequest(birth.instant_utc.replace(day=28), BERLIN)
+    second = repository.create("Ada", second_birth, notes="Another note")
+    repository.create("Family Names", birth)
+    window = MainWindow(load_catalog())
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    app.ChartController(window, settings, repository)
+    window.show()
+    _choose_page(window, "Subjects")
+    table = window.findChild(QTableWidget, "subjectsTable")
+    search = window.findChild(QLineEdit, "subjectSearch")
+    menu = window.findChild(QPushButton, "subjectFilter").menu()
+    name_mode, tag_mode = menu.actions()
+
+    def matched_ids():
+        return [table.item(row, 0).data(Qt.ItemDataRole.UserRole) for row in range(table.rowCount())]
+
+    assert name_mode.isChecked()
+    search.setText("ada")
+    assert matched_ids() == [first.id, second.id]
+    tag_mode.trigger()
+    assert not search.text() and search.placeholderText() == "Search by tag" and table.rowCount() == 3
+    search.setText("AMILy_")
+    assert matched_ids() == [first.id]
+    _choose_page(window, "Home")
+    _choose_page(window, "Subjects")
+    assert tag_mode.isChecked() and search.text() == "AMILy_" and matched_ids() == [first.id]
+    name_mode.trigger()
+    assert not search.text() and search.accessibleName() == "Search subjects by name"
+
+    header = table.horizontalHeader()
+    label = table.cellWidget(0, 4).findChild(QLabel)
+    tags_metrics = label.fontMetrics()
+    for column in (3, 4):
+        header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+        header.resizeSection(column, tags_metrics.horizontalAdvance(", ".join(first.tags)) + 20)
+    application.processEvents()
+    first_note = table.cellWidget(0, 3)
+    first_tags = table.cellWidget(0, 4)
+    second_note = table.cellWidget(1, 3)
+    assert first_note.findChild(QLabel).text() == "First note"
+    assert first_tags.findChild(QLabel).text() == ", ".join(first.tags)
+    assert first_tags.findChild(QToolButton).isHidden()
+    assert second_note.findChild(QToolButton).isHidden()
+
+    header.resizeSection(4, tags_metrics.horizontalAdvance(first.tags[0]) + 45)
+    header.resizeSection(3, 55)
+    application.processEvents()
+    assert first_tags.findChild(QToolButton).isVisible()
+    assert first_tags.findChild(QLabel).text() in first.tags
+    assert second_note.findChild(QToolButton).isVisible()
+    table.setFocus()
+    QTest.keyClick(table, Qt.Key.Key_Tab)
+    assert first_note.findChild(QToolButton).hasFocus()
+
+    def check_popup(dialog, expected):
+        editor = dialog.findChild(QPlainTextEdit)
+        assert editor.isReadOnly() and editor.toPlainText() == expected
+        QTest.keyClick(dialog, Qt.Key.Key_Escape)
+
+    for cell, expected in ((first_note, first.notes), (second_note, second.notes), (first_tags, "\n".join(first.tags))):
+        more = cell.findChild(QToolButton)
+        application.setActiveWindow(window)
+        more.setFocus()
+        assert more.hasFocus()
+        _with_modal_dialog(
+            application, lambda: QTest.keyClick(more, Qt.Key.Key_Space), QDialog,
+            lambda dialog: check_popup(dialog, expected),
+        )
+        assert window.subjects.isVisible()
+    window.close()
+
+
 def test_delete_subject_targets_its_row_and_preserves_filtered_library(application, tmp_path):
     repository = SubjectRepository(tmp_path / "subjects.sqlite3")
     instant = datetime(2024, 10, 27, 1, 30, tzinfo=UTC)
@@ -778,12 +972,15 @@ def test_failed_subject_operations_keep_inputs_and_home_chart(application, tmp_p
     _choose_page(window, "Home")
     original = window.findChild(QLabel, "chartTime").text()
 
-    def fail_write(name, request):
+    def fail_write(name, request, *, notes, tags):
         raise SubjectStoreError("The database is unavailable.")
 
     def try_saving(dialog):
         name = dialog.findChild(QLineEdit, "subjectName")
         name.setText("Elena")
+        notes = dialog.findChild(QPlainTextEdit, "subjectNotes")
+        notes.setPlainText("Draft note")
+        dialog.findChild(QLineEdit, "subjectTagInput").setText("Draft")
         save = _dialog_button(dialog, "Save chart")
         error = dialog.findChild(QLabel, "errorLabel")
         with monkeypatch.context() as patch:
@@ -797,10 +994,13 @@ def test_failed_subject_operations_keep_inputs_and_home_chart(application, tmp_p
             save.click()
             assert "database is unavailable" in error.text()
             assert dialog.isVisible() and name.text() == "Elena"
+            assert notes.toPlainText() == "Draft note"
+            assert dialog.findChild(QPushButton, "subjectTagChip").accessibleName() == "Remove tag Draft"
         _dialog_button(dialog, "Cancel").click()
 
     _with_subject_dialog(application, window, try_saving)
     assert repository.list_subjects() == ()
+    assert repository.list_tags() == ()
     assert window.findChild(QLabel, "chartTime").text() == original
     subject = repository.create("Elena", ChartRequest(datetime(1990, 6, 5, 10, tzinfo=UTC), BERLIN))
     _choose_page(window, "Subjects")

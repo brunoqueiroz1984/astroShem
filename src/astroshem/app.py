@@ -123,27 +123,44 @@ class ChartController(QObject):
         if self._last_request is None:
             return
         subject = self._active_subject
-        dialog = SubjectDialog(self._last_request, self._window, name=subject.name if subject else None)
-        dialog.submitted.connect(partial(self._save_subject, dialog, subject.id if subject else None))
+        catalog_error = ""
+        try:
+            saved_tags = self._subjects.list_tags()
+        except SubjectStoreError as error:
+            saved_tags = ()
+            catalog_error = str(error)
+        dialog = SubjectDialog(
+            self._last_request, self._window,
+            name=subject.name if subject else None,
+            notes=subject.notes if subject else "", tags=subject.tags if subject else (), saved_tags=saved_tags,
+        )
+        if catalog_error:
+            dialog.show_error(catalog_error)
+        dialog.submitted.connect(partial(self._save_subject, dialog, subject))
         try:
             dialog.exec()
         finally:
             dialog.deleteLater()
 
     def _save_subject(
-        self, dialog: SubjectDialog, subject_id: str | None, name: str, request: ChartRequest,
+        self, dialog: SubjectDialog, subject: Subject | None, name: str, request: ChartRequest,
+        notes: str, tags: tuple[str, ...],
     ) -> None:
+        prepared = None
+        if subject is None or request != subject.birth:
+            try:
+                prepared = self._window.prepare_chart(calculate_chart(request))
+            except Exception as error:
+                LOGGER.exception("Natal chart could not be calculated or rendered")
+                dialog.show_error(f"Unable to calculate the natal chart. {error}")
+                return
         try:
-            prepared = self._window.prepare_chart(calculate_chart(request))
-        except Exception as error:
-            LOGGER.exception("Natal chart could not be calculated or rendered")
-            dialog.show_error(f"Unable to calculate the natal chart. {error}")
-            return
-        try:
-            if subject_id is None:
-                saved = self._subjects.create(name, request)
+            if subject is None:
+                saved = self._subjects.create(name, request, notes=notes, tags=tags)
+            elif prepared is None:
+                saved = self._subjects.update(subject.id, name, notes=notes, tags=tags, expected_birth=request)
             else:
-                saved = self._subjects.update(subject_id, name, request)
+                saved = self._subjects.update(subject.id, name, request, notes=notes, tags=tags)
         except SubjectStoreError as error:
             dialog.show_error(str(error))
             return
@@ -151,8 +168,11 @@ class ChartController(QObject):
         self._show_subject(saved, prepared)
         dialog.accept()
 
-    def _show_subject(self, subject: Subject, prepared: PreparedChart) -> None:
-        self._window.display_chart(prepared, subject_name=subject.name)
+    def _show_subject(self, subject: Subject, prepared: PreparedChart | None) -> None:
+        if prepared is None:
+            self._window.update_subject_title(subject.name)
+        else:
+            self._window.display_chart(prepared, subject_name=subject.name)
         self._active_subject = subject
         self._last_request = subject.birth
         self._selected_instant = None

@@ -25,6 +25,22 @@ QPushButton, QLineEdit, QDoubleSpinBox {
 }
 QPushButton:hover { background: #263753; }
 QPushButton#deleteSubject { padding: 2px 10px; }
+QPushButton#subjectTagChip { background: #25324b; padding: 3px 8px; min-height: 18px; }
+QPushButton#subjectTagChip:hover { background: #425374; }
+QPlainTextEdit {
+    background: #19253b;
+    border: 1px solid #435574;
+    border-radius: 6px;
+    padding: 5px;
+}
+QWidget#subjectMetadataPreview, QWidget#subjectMetadataPreview QLabel { background: transparent; }
+QToolButton#showSubjectMetadata {
+    background: #19253b;
+    border: 1px solid #435574;
+    border-radius: 5px;
+}
+QToolButton#showSubjectMetadata:hover { background: #263753; }
+QToolButton#showSubjectMetadata:focus, QPlainTextEdit:focus { border-color: #edc683; }
 QToolButton#navigationMenu {
     background: #19253b;
     border: 1px solid #435574;
