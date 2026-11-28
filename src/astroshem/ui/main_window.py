@@ -1,17 +1,18 @@
 from dataclasses import dataclass
 
-from PyQt6.QtCore import QByteArray, Qt, pyqtSignal
+from PyQt6.QtCore import QByteArray, QSettings, Qt, pyqtSignal
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (
-    QCheckBox, QHBoxLayout, QLabel, QMainWindow, QMenu, QPushButton, QSizePolicy,
-    QSplitter, QStackedWidget, QTabWidget, QToolButton, QVBoxLayout, QWidget,
+    QCheckBox, QHBoxLayout, QLabel, QMainWindow, QPushButton, QSizePolicy,
+    QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from ..astrology.models import BERLIN, ChartSnapshot
 from ..shem.catalog import Catalog
 from .chart_details import ChartDetails
 from .chart_view import ChartView
+from .navigation_sidebar import NavigationSidebar
 from .shem_panel import ShemPanel
 from .subjects_page import SubjectsPage
 
@@ -30,13 +31,23 @@ class MainWindow(QMainWindow):
     save_chart_requested = pyqtSignal()
     subjects_requested = pyqtSignal()
 
-    def __init__(self, catalog: Catalog) -> None:
+    def __init__(self, catalog: Catalog, *, settings: QSettings | None = None) -> None:
         super().__init__()
         self.setWindowTitle("AstroShem")
         self.resize(1280, 820)
 
+        central = QWidget()
+        self.setCentralWidget(central)
+        shell = QHBoxLayout(central)
+        shell.setContentsMargins(0, 0, 0, 0)
+        shell.setSpacing(0)
+        self._navigation = NavigationSidebar(settings)
+        self._navigation.home_requested.connect(self.show_home)
+        self._navigation.subjects_requested.connect(self.show_subjects)
+        shell.addWidget(self._navigation)
+
         contents = QWidget()
-        self.setCentralWidget(contents)
+        shell.addWidget(contents, 1)
         layout = QVBoxLayout(contents)
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(14)
@@ -50,10 +61,7 @@ class MainWindow(QMainWindow):
         self._headers.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._headers.addWidget(home_header)
         self._headers.addWidget(subjects_header)
-        navigation = QHBoxLayout()
-        navigation.addWidget(self._headers, 1)
-        navigation.addWidget(self._build_navigation_button())
-        layout.addLayout(navigation)
+        layout.addWidget(self._headers)
 
         self._home = QWidget()
         home_layout = QVBoxLayout(self._home)
@@ -79,28 +87,17 @@ class MainWindow(QMainWindow):
         shem_toggle.toggled.connect(self._wheel.set_ring_visible)
         decan_toggle.toggled.connect(self._wheel.set_decans_visible)
         self._has_chart = False
-
-    def _build_navigation_button(self) -> QToolButton:
-        button = QToolButton()
-        button.setObjectName("navigationMenu")
-        button.setText("☰")
-        button.setAccessibleName("Navigation menu")
-        button.setToolTip("Navigation menu")
-        button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        menu = QMenu(button)
-        menu.addAction("Home").triggered.connect(self.show_home)
-        menu.addAction("Subjects").triggered.connect(self.show_subjects)
-        button.setMenu(menu)
-        return button
+        self.show_home()
 
     def show_home(self) -> None:
         self._headers.setCurrentIndex(0)
         self._pages.setCurrentWidget(self._home)
+        self._navigation.set_subjects_active(False)
 
     def show_subjects(self) -> None:
         self._headers.setCurrentIndex(1)
         self._pages.setCurrentWidget(self.subjects)
+        self._navigation.set_subjects_active(True)
         self.subjects_requested.emit()
 
     def _build_header(self) -> tuple[QHBoxLayout, QCheckBox, QCheckBox]:

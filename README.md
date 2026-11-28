@@ -25,7 +25,7 @@ Hover over a chart glyph to see its zodiac position. Click it to highlight the p
 
 ## Saved natal charts
 
-On Home, click **Save chart** to enter a subject’s name and review their birth details. Open **Subjects** from the top-right menu to search your library and view a chart. **Edit chart** updates the open subject, and **Now** returns to the current sky.
+On Home, click **Save chart** to enter a subject’s name and review their birth details. Open **Subjects** from the left sidebar to search your library and view a chart. Use the button at the top of the sidebar to collapse or expand it. **Edit chart** updates the open subject, and **Now** returns to the current sky.
 
 AstroShem stores the library locally in `subjects.sqlite3` in its per-user application data folder under `%LOCALAPPDATA%` on Windows. The saved birth details are used to calculate the chart when you open it.
 

@@ -41,15 +41,33 @@ QToolButton#showSubjectMetadata {
 }
 QToolButton#showSubjectMetadata:hover { background: #263753; }
 QToolButton#showSubjectMetadata:focus, QPlainTextEdit:focus { border-color: #edc683; }
-QToolButton#navigationMenu {
-    background: #19253b;
-    border: 1px solid #435574;
-    border-radius: 6px;
-    padding: 5px 9px;
-    font-size: 17px;
+QWidget#navigationSidebar {
+    background: #151f32;
+    border-right: 1px solid #334361;
 }
-QToolButton#navigationMenu::menu-indicator { image: none; }
-QToolButton#navigationMenu:focus { border-color: #edc683; }
+QLabel#navigationBrand {
+    background: transparent;
+    font-size: 16px;
+    font-weight: 650;
+}
+QPushButton#navigationToggle, QPushButton[navigationDestination="true"] {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 0 8px;
+    text-align: left;
+}
+QPushButton#navigationToggle:hover, QPushButton[navigationDestination="true"]:hover {
+    background: #263753;
+}
+QPushButton[navigationDestination="true"]:checked {
+    background: #25324b;
+    color: #f1d29e;
+}
+QPushButton#navigationToggle:focus, QPushButton[navigationDestination="true"]:focus {
+    background: #425374;
+    border-color: transparent;
+}
 QMenu { border: 1px solid #435574; padding: 4px; }
 QMenu::item { padding: 6px 18px; }
 QMenu::item:selected { background: #425374; }

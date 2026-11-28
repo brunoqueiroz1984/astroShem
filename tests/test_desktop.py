@@ -9,7 +9,7 @@ from PyQt6.QtCore import QDate, QPoint, QPointF, QSettings, Qt, QTime, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDateEdit, QDialog, QDoubleSpinBox, QHeaderView, QLabel, QLineEdit, QMessageBox,
-    QPlainTextEdit, QPushButton, QTableWidget, QTabWidget, QTimeEdit, QToolButton, QTreeWidget,
+    QPlainTextEdit, QPushButton, QTableWidget, QTabWidget, QTimeEdit, QToolButton, QTreeWidget, QWidget,
 )
 import pytest
 
@@ -495,9 +495,102 @@ def _with_subject_dialog(application, window, interact):
 
 
 def _choose_page(window, text):
-    navigation = window.findChild(QToolButton, "navigationMenu")
-    assert navigation.accessibleName() == "Navigation menu"
-    next(action for action in navigation.menu().actions() if action.text() == text).trigger()
+    button = window.findChild(QPushButton, f"navigate{text}")
+    assert button.accessibleName() == text
+    button.click()
+
+
+def test_sidebar_navigation_and_preference(application, tmp_path):
+    settings_path = tmp_path / "settings.ini"
+    catalog = load_catalog()
+
+    def open_window():
+        settings = QSettings(str(settings_path), QSettings.Format.IniFormat)
+        window = MainWindow(catalog, settings=settings)
+        window.show()
+        window.activateWindow()
+        application.processEvents()
+        return window
+
+    window = open_window()
+    toggle = window.findChild(QPushButton, "navigationToggle")
+    home = window.findChild(QPushButton, "navigateHome")
+    subjects = window.findChild(QPushButton, "navigateSubjects")
+    assert home.isChecked() and not subjects.isChecked()
+    assert (home.text(), subjects.text()) == ("Home", "Subjects")
+    assert toggle.accessibleName() == toggle.toolTip() == "Collapse sidebar"
+
+    _choose_page(window, "Subjects")
+    assert window.subjects.isVisible() and subjects.isChecked() and not home.isChecked()
+    toggle.setFocus()
+    QTest.keyClick(toggle, Qt.Key.Key_Space)
+    assert toggle.accessibleName() == toggle.toolTip() == "Expand sidebar"
+    assert (home.text(), subjects.text()) == ("", "")
+    assert (home.toolTip(), subjects.toolTip()) == ("Home", "Subjects")
+    assert not home.icon().isNull() and not subjects.icon().isNull()
+    assert window.subjects.isVisible() and subjects.isChecked()
+
+    QTest.keyClick(toggle, Qt.Key.Key_Tab)
+    assert home.hasFocus()
+    QTest.keyClick(home, Qt.Key.Key_Space)
+    assert not window.subjects.isVisible() and home.isChecked() and not subjects.isChecked()
+    QTest.mouseClick(subjects, Qt.MouseButton.LeftButton)
+    assert window.subjects.isVisible() and subjects.isChecked() and not home.isChecked()
+    window.close()
+    assert settings_path.is_file()
+
+    reopened = open_window()
+    toggle = reopened.findChild(QPushButton, "navigationToggle")
+    home = reopened.findChild(QPushButton, "navigateHome")
+    assert toggle.accessibleName() == "Expand sidebar"
+    assert home.text() == "" and home.isChecked()
+    QTest.mouseClick(toggle, Qt.MouseButton.LeftButton)
+    assert toggle.accessibleName() == "Collapse sidebar"
+    assert home.text() == "Home"
+    reopened.close()
+
+    expanded = open_window()
+    assert expanded.findChild(QPushButton, "navigateHome").text() == "Home"
+    expanded.close()
+
+
+@pytest.mark.parametrize("window_size", [(1280, 820), (1110, 710)])
+def test_sidebar_collapse_releases_chart_space(application, window_size):
+    window = MainWindow(load_catalog())
+    window.resize(*window_size)
+    chart = calculate_chart(ChartRequest(datetime(2026, 11, 20, 10, tzinfo=UTC), BERLIN))
+    window.set_chart(chart)
+    window.show()
+    application.processEvents()
+
+    sidebar = window.findChild(QWidget, "navigationSidebar")
+    toggle = sidebar.findChild(QPushButton, "navigationToggle")
+    wheel = window.findChild(ChartView)
+    tabs = window.findChild(QTabWidget)
+    now = window.findChild(QPushButton, "nowButton")
+    assert sidebar.width() == 168
+    assert window.width() == max(window_size[0], window.minimumWidth())
+    assert window.height() == window_size[1]
+    assert now.isVisible() and now.parentWidget().rect().contains(now.geometry())
+    expanded_width = wheel.width()
+
+    QTest.mouseClick(toggle, Qt.MouseButton.LeftButton)
+    application.processEvents()
+    assert sidebar.width() == 52
+    assert wheel.width() > expanded_width >= wheel.minimumWidth()
+    assert tabs.width() >= tabs.minimumWidth()
+    assert now.isVisible() and now.parentWidget().rect().contains(now.geometry())
+
+    radius = min(wheel.width(), wheel.height()) * 55.5 / 122
+    angle = radians(_aries_angle_in_svg(chart.wheel_svg) + 2.5)
+    aries_sector = QPoint(
+        round(wheel.width() / 2 + radius * cos(angle)),
+        round(wheel.height() / 2 - radius * sin(angle)),
+    )
+    QTest.mouseClick(wheel, Qt.MouseButton.LeftButton, pos=aries_sector)
+    assert tabs.tabText(tabs.currentIndex()) == "Shem angels"
+    assert window.findChild(QTreeWidget).currentItem().text(0).startswith("01   Vehuiah")
+    window.close()
 
 
 def _dialog_button(dialog, text):
@@ -577,6 +670,8 @@ def test_subjects_save_restart_search_open_and_edit(application, tmp_path, monke
     application.processEvents()
     QTest.keyClick(table, Qt.Key.Key_Return)
     assert not window.subjects.isVisible()
+    assert window.findChild(QPushButton, "navigateHome").isChecked()
+    assert not window.findChild(QPushButton, "navigateSubjects").isChecked()
     title = window.findChild(QLabel, "chartTitle")
     assert title.text() == "Ada’s natal chart"
     assert _dialog_button(window, "Change location").isHidden()

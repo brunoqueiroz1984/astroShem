@@ -188,8 +188,9 @@ def main() -> int:
 
     data_directory = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
     subjects = SubjectRepository(data_directory / "subjects.sqlite3")
-    window = MainWindow(load_catalog())
-    controller = ChartController(window, QSettings(), subjects)
+    settings = QSettings()
+    window = MainWindow(load_catalog(), settings=settings)
+    controller = ChartController(window, settings, subjects)
     window.show()
     QTimer.singleShot(0, controller.refresh)
     return application.exec()
