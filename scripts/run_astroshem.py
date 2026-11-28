@@ -15,9 +15,15 @@ def _smoke_test(directory: Path) -> int:
     reset_tzpath(())  # Use the bundled tzdata even when the OS provides zone info.
     sys.addaudithook(_block_network)
     try:
+        from PyQt6.QtCore import qInstallMessageHandler
+
         from astroshem.app import main
 
-        return main(smoke_directory=directory)
+        previous_handler = qInstallMessageHandler(lambda _type, _context, message: logging.warning("Qt: %s", message))
+        try:
+            return main(smoke_directory=directory)
+        finally:
+            qInstallMessageHandler(previous_handler)
     except Exception:
         logging.exception("AstroShem startup failed")
         return 1

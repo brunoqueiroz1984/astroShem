@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, QSettings, QStandardPaths, QTimer, pyqtSlot, qInstallMessageHandler
+from PyQt6.QtCore import QObject, QSettings, QStandardPaths, QTimer, pyqtSlot
 from PyQt6.QtWidgets import QApplication, QDialog
 
 from .astrology.kerykeion_adapter import calculate_chart
@@ -180,8 +180,6 @@ class ChartController(QObject):
 
 
 def main(*, smoke_directory: Path | None = None) -> int:
-    if smoke_directory is not None:
-        qInstallMessageHandler(lambda _type, _context, message: LOGGER.warning("Qt: %s", message))
     application = QApplication(sys.argv if smoke_directory is None else sys.argv[:1])
     application.setApplicationName("AstroShem")
     application.setOrganizationName("AstroShem")

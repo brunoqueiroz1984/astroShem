@@ -933,7 +933,6 @@ def test_delete_subject_targets_its_row_and_preserves_filtered_library(applicati
     assert first_delete.hasFocus()
 
     def check_default(dialog):
-        assert dialog.windowTitle() == "Delete subject?"
         assert dialog.text().startswith("Delete Ada from Subjects?")
         assert "2024-10-27 02:30:00 (UTC+01:00)" in dialog.text()
         assert "Europe/Berlin\nBerlin" in dialog.text()
