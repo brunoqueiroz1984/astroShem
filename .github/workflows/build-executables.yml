@@ -1,0 +1,93 @@
+name: Build executables
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: Windows x64
+            runner: windows-2025
+            archive: AstroShem-windows-x64.zip
+            executable: AstroShem/AstroShem.exe
+          - target: Linux x64
+            runner: ubuntu-24.04
+            archive: AstroShem-linux-x64.tar.gz
+            executable: AstroShem/AstroShem
+          - target: macOS Apple Silicon
+            runner: macos-15
+            archive: AstroShem-macos-arm64.tar.gz
+            executable: AstroShem.app/Contents/MacOS/AstroShem
+
+    env:
+      PYTHONUTF8: '1'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: '0.13.5'
+
+      - name: Install Linux Qt runtime and virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libegl1 libgl1 libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-render-util0 libxcb-xinerama0 libxcb-xkb1
+
+      - name: Sync locked dependencies
+        run: uv sync --locked --python 3.12 --group build
+
+      - name: Run source tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run --no-sync python -m pytest -q
+
+      - name: Build the application
+        run: uv run --no-sync python -m PyInstaller --noconfirm AstroShem.spec
+
+      - name: Archive Windows folder
+        if: runner.os == 'Windows'
+        run: tar.exe -a -cf "dist/${{ matrix.archive }}" -C dist AstroShem
+
+      - name: Archive Linux folder
+        if: runner.os == 'Linux'
+        run: tar -czf "dist/${{ matrix.archive }}" -C dist AstroShem
+
+      - name: Archive macOS app
+        if: runner.os == 'macOS'
+        run: tar -czf "dist/${{ matrix.archive }}" -C dist AstroShem.app
+
+      - name: Smoke-test the extracted Linux archive
+        if: runner.os == 'Linux'
+        env:
+          QT_QPA_PLATFORM: xcb
+        run: xvfb-run -a uv run --no-sync python scripts/smoke_package.py "dist/${{ matrix.archive }}" "${{ matrix.executable }}"
+
+      - name: Smoke-test the extracted Windows or macOS archive
+        if: runner.os != 'Linux'
+        run: uv run --no-sync python scripts/smoke_package.py "dist/${{ matrix.archive }}" "${{ matrix.executable }}"
+
+      - name: Upload executable archive
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          path: dist/${{ matrix.archive }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 30

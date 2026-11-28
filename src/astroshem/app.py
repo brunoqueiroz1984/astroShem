@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, QSettings, QStandardPaths, QTimer, pyqtSlot
+from PyQt6.QtCore import QObject, QSettings, QStandardPaths, QTimer, pyqtSlot, qInstallMessageHandler
 from PyQt6.QtWidgets import QApplication, QDialog
 
 from .astrology.kerykeion_adapter import calculate_chart
@@ -179,18 +179,41 @@ class ChartController(QObject):
         self._window.show_home()
 
 
-def main() -> int:
-    application = QApplication(sys.argv)
+def main(*, smoke_directory: Path | None = None) -> int:
+    if smoke_directory is not None:
+        qInstallMessageHandler(lambda _type, _context, message: LOGGER.warning("Qt: %s", message))
+    application = QApplication(sys.argv if smoke_directory is None else sys.argv[:1])
     application.setApplicationName("AstroShem")
     application.setOrganizationName("AstroShem")
     application.setStyle("Fusion")
     application.setStyleSheet(DARK_STYLE)
 
-    data_directory = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
+    if smoke_directory is None:
+        data_directory = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
+        settings = QSettings()
+    else:
+        data_directory = smoke_directory
+        settings = QSettings(str(data_directory / "settings.ini"), QSettings.Format.IniFormat)
     subjects = SubjectRepository(data_directory / "subjects.sqlite3")
-    settings = QSettings()
-    window = MainWindow(load_catalog(), settings=settings)
+    catalog = load_catalog()
+    window = MainWindow(catalog, settings=settings)
     controller = ChartController(window, settings, subjects)
     window.show()
-    QTimer.singleShot(0, controller.refresh)
+    if smoke_directory is None:
+        QTimer.singleShot(0, controller.refresh)
+    else:
+        from ._smoke_test import run
+
+        def check_package() -> None:
+            try:
+                controller.refresh()
+                run(window, catalog, subjects)
+            except Exception:
+                LOGGER.exception("Packaged smoke test failed")
+                application.exit(1)
+            else:
+                LOGGER.info("Packaged smoke test passed")
+                application.exit(0)
+
+        QTimer.singleShot(0, check_package)
     return application.exec()

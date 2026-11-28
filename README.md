@@ -29,6 +29,22 @@ On Home, click **Save chart** to enter a subject’s name and review their birth
 
 AstroShem stores the library locally in `subjects.sqlite3` in its per-user application data folder under `%LOCALAPPDATA%` on Windows. The saved birth details are used to calculate the chart when you open it.
 
+## Build and download executables
+
+Run this command from the project root on the operating system you are building for. The shared PyInstaller recipe writes the bundle to `dist/`.
+
+```text
+uv run --locked --python 3.12 --group build python -m PyInstaller --noconfirm AstroShem.spec
+```
+
+| GitHub Actions download | How to launch after extracting |
+| --- | --- |
+| `AstroShem-windows-x64.zip` | Open `AstroShem/AstroShem.exe`. |
+| `AstroShem-linux-x64.tar.gz` | On Ubuntu 24.04 or newer, run `./AstroShem/AstroShem`. |
+| `AstroShem-macos-arm64.tar.gz` | On an Apple Silicon Mac, open `AstroShem.app`. The CI bundle is ad hoc signed for testing and macOS may require approval in **System Settings → Privacy & Security**. |
+
+Keep each extracted bundle intact. Use `tar -xzf <archive>` for the Linux and macOS artifacts to preserve executable permissions and symlinks. Linux requires the Qt X11 runtime libraries listed in the workflow, including `libxcb-cursor0`. [Qt Linux requirements](https://doc.qt.io/qt-6/linux-requirements.html) · [Opening test builds on macOS](https://support.apple.com/en-us/102445)
+
 ## Development
 
 Run `uv run --locked pytest` to check the chart adapter, settings, ring alignment, and desktop interactions. The [project plan](plan.md) describes the architecture and backlog.
