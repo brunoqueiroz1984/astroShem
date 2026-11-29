@@ -5,11 +5,11 @@ QWidget {
     font-family: 'Segoe UI';
     font-size: 10pt;
 }
-QLabel#chartTitle, QLabel#subjectsTitle { font-size: 28px; font-weight: 650; }
+QLabel#chartTitle, QLabel#subjectsTitle, QLabel#transitsTitle { font-size: 28px; font-weight: 650; }
 QLabel#chartTime { font-size: 14px; font-weight: 600; }
 QLabel#sectionLabel { font-weight: 650; color: #e4c58f; }
 QLabel#mutedLabel, QLabel#chartLocation { color: #a8b5cf; }
-QLabel#errorLabel, QLabel#subjectLibraryError {
+QLabel#errorLabel, QLabel#subjectLibraryError, QLabel#transitError {
     color: #ffd1d7;
     background: #3c2333;
     border: 1px solid #71404c;
@@ -71,21 +71,21 @@ QPushButton#navigationToggle:focus, QPushButton[navigationDestination="true"]:fo
 QMenu { border: 1px solid #435574; padding: 4px; }
 QMenu::item { padding: 6px 18px; }
 QMenu::item:selected { background: #425374; }
-QTableWidget#subjectsTable QHeaderView::section {
+QTableWidget#subjectsTable QHeaderView::section, QTableWidget#transitAspects QHeaderView::section {
     background: #19243a;
     color: #edf0f8;
     border: 0;
     border-bottom: 1px solid #334361;
     padding: 7px;
 }
-QPushButton#nowButton {
+QPushButton#nowButton, QPushButton#calculateTransits:enabled {
     background: #dfbc82;
     color: #141726;
     border-color: #dfbc82;
     font-weight: 650;
     min-width: 48px;
 }
-QPushButton#nowButton:hover { background: #f2cf98; }
+QPushButton#nowButton:hover, QPushButton#calculateTransits:enabled:hover { background: #f2cf98; }
 QPushButton:focus, QLineEdit:focus, QDoubleSpinBox:focus {
     border-color: #edc683;
 }

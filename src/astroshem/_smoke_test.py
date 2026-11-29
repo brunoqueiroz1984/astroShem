@@ -1,5 +1,6 @@
-from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import QDialogButtonBox, QLabel, QLineEdit, QPushButton
+from PyQt6.QtCore import QEventLoop, QTimer
+from PyQt6.QtSvgWidgets import QSvgWidget
+from PyQt6.QtWidgets import QComboBox, QDialogButtonBox, QLabel, QLineEdit, QPushButton, QTableWidget
 
 from .astrology.models import BERLIN
 from .places import PlaceRepository
@@ -62,3 +63,29 @@ def run(window: MainWindow, catalog: Catalog, subjects: SubjectRepository) -> No
     title = window.findChild(QLabel, "chartTitle")
     if not title.isVisible() or title.text() != f"{fixture_name}’s natal chart":
         raise RuntimeError("The saved fixture chart could not be reopened from Subjects")
+
+    window.findChild(QPushButton, "navigateTransits").click()
+    selector = window.transits.findChild(QComboBox, "transitSubject")
+    calculate = window.transits.findChild(QPushButton, "calculateTransits")
+    if selector.currentData() != saved[0].id or not calculate.isEnabled():
+        raise RuntimeError("Transits did not preselect the saved fixture")
+
+    loop = QEventLoop()
+    poll = QTimer(loop)
+    poll.timeout.connect(lambda: loop.quit() if calculate.isEnabled() else None)
+    deadline = QTimer(loop)
+    deadline.setSingleShot(True)
+    deadline.timeout.connect(loop.quit)
+    calculate.click()
+    poll.start(25)
+    deadline.start(10_000)
+    loop.exec()
+    poll.stop()
+    deadline.stop()
+    if not calculate.isEnabled():
+        raise RuntimeError("The packaged transit calculation timed out")
+    wheel = window.transits.findChild(QSvgWidget, "transitWheel")
+    aspects = window.transits.findChild(QTableWidget, "transitAspects")
+    if not wheel.isVisible() or not wheel.renderer().isValid() or not aspects.rowCount():
+        error = window.transits.findChild(QLabel, "transitError")
+        raise RuntimeError(f"The packaged transit comparison was unavailable. {error.text()}")

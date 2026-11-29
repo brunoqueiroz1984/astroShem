@@ -12,6 +12,7 @@ from .astrology.models import ChartRequest, Location
 from .settings import load_location, save_location
 from .shem.catalog import load_catalog
 from .subjects import Subject, SubjectRepository, SubjectStoreError
+from .transit_controller import TransitController
 from .ui.date_time_dialog import DateTimeDialog
 from .ui.location_dialog import LocationDialog
 from .ui.main_window import MainWindow, PreparedChart
@@ -32,11 +33,13 @@ class ChartController(QObject):
         self._last_request: ChartRequest | None = None
         self._selected_instant: datetime | None = None
         self._active_subject: Subject | None = None
+        self._transits = TransitController(window.transits, subjects)
         window.now_requested.connect(self.refresh)
         window.date_requested.connect(self.edit_date)
         window.location_requested.connect(self.edit_location)
         window.save_chart_requested.connect(self.edit_subject)
         window.subjects_requested.connect(self.load_subjects)
+        window.transits_requested.connect(self.open_transits)
         window.subjects.view_requested.connect(self.open_subject)
         window.subjects.delete_requested.connect(self.delete_subject)
 
@@ -89,6 +92,15 @@ class ChartController(QObject):
             return
         self._window.subjects.set_subjects(subjects)
 
+    @pyqtSlot()
+    def open_transits(self) -> None:
+        active_id = self._active_subject.id if self._active_subject is not None else None
+        self._transits.open(self._location, active_id)
+
+    @pyqtSlot()
+    def shutdown(self) -> None:
+        self._transits.shutdown()
+
     @pyqtSlot(str)
     def open_subject(self, subject_id: str) -> None:
         try:
@@ -112,6 +124,7 @@ class ChartController(QObject):
             return
 
         self._window.subjects.remove_subject(subject_id)
+        self._transits.subject_deleted(subject_id)
         subject = self._active_subject
         if subject is not None and subject.id == subject_id:
             self._active_subject = None
@@ -165,6 +178,7 @@ class ChartController(QObject):
             dialog.show_error(str(error))
             return
         self._window.subjects.upsert_subject(saved)
+        self._transits.subject_saved(saved)
         self._show_subject(saved, prepared)
         dialog.accept()
 
@@ -196,6 +210,7 @@ def main(*, smoke_directory: Path | None = None) -> int:
     catalog = load_catalog()
     window = MainWindow(catalog, settings=settings)
     controller = ChartController(window, settings, subjects)
+    application.aboutToQuit.connect(controller.shutdown)
     window.show()
     if smoke_directory is None:
         QTimer.singleShot(0, controller.refresh)

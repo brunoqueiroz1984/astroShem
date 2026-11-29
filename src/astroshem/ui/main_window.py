@@ -12,9 +12,10 @@ from ..astrology.models import BERLIN, ChartSnapshot
 from ..shem.catalog import Catalog
 from .chart_details import ChartDetails
 from .chart_view import ChartView
-from .navigation_sidebar import NavigationSidebar
+from .navigation_sidebar import NavigationSidebar, Page
 from .shem_panel import ShemPanel
 from .subjects_page import SubjectsPage
+from .transits_page import TransitsPage
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +31,7 @@ class MainWindow(QMainWindow):
     location_requested = pyqtSignal()
     save_chart_requested = pyqtSignal()
     subjects_requested = pyqtSignal()
+    transits_requested = pyqtSignal()
 
     def __init__(self, catalog: Catalog, *, settings: QSettings | None = None) -> None:
         super().__init__()
@@ -42,8 +44,7 @@ class MainWindow(QMainWindow):
         shell.setContentsMargins(0, 0, 0, 0)
         shell.setSpacing(0)
         self._navigation = NavigationSidebar(settings)
-        self._navigation.home_requested.connect(self.show_home)
-        self._navigation.subjects_requested.connect(self.show_subjects)
+        self._navigation.page_requested.connect(self._show_page)
         shell.addWidget(self._navigation)
 
         contents = QWidget()
@@ -57,10 +58,10 @@ class MainWindow(QMainWindow):
         home_header.setLayout(header)
         subjects_header = QLabel("Subjects")
         subjects_header.setObjectName("subjectsTitle")
+        transits_header = QLabel("Transits")
+        transits_header.setObjectName("transitsTitle")
         self._headers = QStackedWidget()
         self._headers.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self._headers.addWidget(home_header)
-        self._headers.addWidget(subjects_header)
         layout.addWidget(self._headers)
 
         self._home = QWidget()
@@ -80,9 +81,17 @@ class MainWindow(QMainWindow):
         clear_wheel = QShortcut(QKeySequence(Qt.Key.Key_Escape), self._home)
         clear_wheel.activated.connect(self._wheel.clear_wheel_selection)
         self.subjects = SubjectsPage()
+        self.transits = TransitsPage()
+        self.transits.subjects_requested.connect(self.show_subjects)
         self._pages = QStackedWidget()
-        self._pages.addWidget(self._home)
-        self._pages.addWidget(self.subjects)
+        self._destinations = {
+            Page.HOME: (home_header, self._home),
+            Page.SUBJECTS: (subjects_header, self.subjects),
+            Page.TRANSITS: (transits_header, self.transits),
+        }
+        for page_header, content in self._destinations.values():
+            self._headers.addWidget(page_header)
+            self._pages.addWidget(content)
         layout.addWidget(self._pages, 1)
         shem_toggle.toggled.connect(self._wheel.set_ring_visible)
         decan_toggle.toggled.connect(self._wheel.set_decans_visible)
@@ -90,15 +99,23 @@ class MainWindow(QMainWindow):
         self.show_home()
 
     def show_home(self) -> None:
-        self._headers.setCurrentIndex(0)
-        self._pages.setCurrentWidget(self._home)
-        self._navigation.set_subjects_active(False)
+        self._show_page(Page.HOME)
 
     def show_subjects(self) -> None:
-        self._headers.setCurrentIndex(1)
-        self._pages.setCurrentWidget(self.subjects)
-        self._navigation.set_subjects_active(True)
-        self.subjects_requested.emit()
+        self._show_page(Page.SUBJECTS)
+
+    def show_transits(self) -> None:
+        self._show_page(Page.TRANSITS)
+
+    def _show_page(self, page: Page) -> None:
+        header, content = self._destinations[page]
+        self._headers.setCurrentWidget(header)
+        self._pages.setCurrentWidget(content)
+        self._navigation.set_active_page(page)
+        if page == Page.SUBJECTS:
+            self.subjects_requested.emit()
+        elif page == Page.TRANSITS:
+            self.transits_requested.emit()
 
     def _build_header(self) -> tuple[QHBoxLayout, QCheckBox, QCheckBox]:
         self._title = QLabel("Current sky")

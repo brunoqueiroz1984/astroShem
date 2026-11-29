@@ -1,9 +1,17 @@
+from enum import IntEnum
+
 from PyQt6.QtCore import QPointF, QSettings, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
 from PyQt6.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 
 COLLAPSED_KEY = "ui/navigationCollapsed"
+
+
+class Page(IntEnum):
+    HOME = 1
+    SUBJECTS = 2
+    TRANSITS = 3
 
 
 def _line_icon(*strokes: tuple[tuple[float, float], ...]) -> QIcon:
@@ -22,8 +30,7 @@ def _line_icon(*strokes: tuple[tuple[float, float], ...]) -> QIcon:
 
 
 class NavigationSidebar(QWidget):
-    home_requested = pyqtSignal()
-    subjects_requested = pyqtSignal()
+    page_requested = pyqtSignal(object)
 
     def __init__(self, settings: QSettings | None = None) -> None:
         super().__init__()
@@ -49,29 +56,33 @@ class NavigationSidebar(QWidget):
         header.addWidget(self._toggle)
         header.addWidget(self._brand, 1)
 
-        self._home = self._destination("Home", "navigateHome", _line_icon(
+        home = self._destination("Home", "navigateHome", _line_icon(
             ((2, 8), (9, 2.5), (16, 8)),
             ((4, 6.5), (4, 15.5), (7, 15.5), (7, 11), (11, 11), (11, 15.5), (14, 15.5), (14, 6.5)),
         ))
-        self._subjects = self._destination("Subjects", "navigateSubjects", _line_icon(
+        subjects = self._destination("Subjects", "navigateSubjects", _line_icon(
             ((3, 3), (13, 3), (13, 13), (3, 13), (3, 3)),
             ((15.5, 5.5), (15.5, 15.5), (5.5, 15.5)),
             ((5.5, 6.5), (10.5, 6.5)),
             ((5.5, 9.5), (9, 9.5)),
         ))
-        self._home.clicked.connect(self.home_requested)
-        self._subjects.clicked.connect(self.subjects_requested)
+        transits = self._destination("Transits", "navigateTransits", _line_icon(
+            ((9, 2.5), (13.6, 4.4), (15.5, 9), (13.6, 13.6), (9, 15.5), (4.4, 13.6), (2.5, 9), (4.4, 4.4), (9, 2.5)),
+            ((3.5, 14.5), (14.5, 3.5)),
+            ((11, 3.5), (14.5, 3.5), (14.5, 7)),
+        ))
+        self._buttons = {Page.HOME: home, Page.SUBJECTS: subjects, Page.TRANSITS: transits}
         destinations = QButtonGroup(self)
-        destinations.addButton(self._home)
-        destinations.addButton(self._subjects)
+        destinations.idClicked.connect(lambda page: self.page_requested.emit(Page(page)))
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(7, 19, 9, 12)
         layout.setSpacing(4)
         layout.addLayout(header)
         layout.addSpacing(12)
-        layout.addWidget(self._home)
-        layout.addWidget(self._subjects)
+        for page, button in self._buttons.items():
+            destinations.addButton(button, page)
+            layout.addWidget(button)
         layout.addStretch(1)
         collapsed = settings.value(COLLAPSED_KEY, False, type=bool) if settings is not None else False
         self._set_collapsed(collapsed)
@@ -89,9 +100,8 @@ class NavigationSidebar(QWidget):
         button.setCheckable(True)
         return button
 
-    def set_subjects_active(self, active: bool) -> None:
-        button = self._subjects if active else self._home
-        button.setChecked(True)
+    def set_active_page(self, page: Page) -> None:
+        self._buttons[page].setChecked(True)
 
     def _toggle_collapsed(self) -> None:
         self._set_collapsed(not self._collapsed)
@@ -102,7 +112,7 @@ class NavigationSidebar(QWidget):
     def _set_collapsed(self, collapsed: bool) -> None:
         self._collapsed = collapsed
         self._brand.setVisible(not collapsed)
-        for button in (self._home, self._subjects):
+        for button in self._buttons.values():
             button.setText("" if collapsed else button.accessibleName())
         self.setFixedWidth(52 if collapsed else 168)
         label = "Expand sidebar" if collapsed else "Collapse sidebar"

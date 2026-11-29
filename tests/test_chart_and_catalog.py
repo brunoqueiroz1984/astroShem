@@ -2,10 +2,12 @@ from datetime import UTC, datetime
 import socket
 
 from kerykeion import AstrologicalSubjectFactory
+from PyQt6.QtCore import QByteArray
+from PyQt6.QtSvg import QSvgRenderer
 import pytest
 
-from astroshem.astrology.kerykeion_adapter import calculate_chart
-from astroshem.astrology.models import BERLIN, ChartRequest, Location
+from astroshem.astrology.kerykeion_adapter import calculate_chart, calculate_transit
+from astroshem.astrology.models import BERLIN, ChartRequest, Location, TransitAspect
 from astroshem.shem.catalog import load_catalog
 
 
@@ -40,6 +42,28 @@ def test_polar_chart_reports_effective_house_system():
     assert chart.requested_house_system == "Placidus"
     assert chart.house_system == "Porphyry"
     assert len(chart.cusps) == 12
+
+
+def test_fixed_transit_comparison_uses_predictive_aspects_offline(monkeypatch):
+    def reject_network(*args, **kwargs):
+        pytest.fail("The offline transit comparison tried to open a network connection")
+
+    monkeypatch.setattr(socket.socket, "connect", reject_network)
+    monkeypatch.setattr(socket.socket, "connect_ex", reject_network)
+    natal = ChartRequest(datetime(1990, 6, 15, 12, tzinfo=UTC), BERLIN)
+    new_york = Location("New York", 40.713, -74.006, "America/New_York")
+    transit = ChartRequest(datetime(2026, 11, 20, 10, tzinfo=UTC), new_york)
+
+    result = calculate_transit(natal, transit)
+
+    assert (result.natal, result.transit) == (natal, transit)
+    assert len(result.aspects) == 22
+    assert result.aspects[0] == TransitAspect("Saturn", "Square", "Uranus", pytest.approx(0.1438832932))
+    orbs = [aspect.orb for aspect in result.aspects]
+    assert orbs == sorted(orbs)
+    assert all(0 <= orb <= 3 for orb in orbs)
+    renderer = QSvgRenderer(QByteArray(result.wheel_svg))
+    assert renderer.isValid() and not renderer.viewBoxF().isEmpty()
 
 
 def test_berlin_repeated_hour_retains_the_actual_utc_offset():

@@ -1,8 +1,8 @@
 from kerykeion import AstrologicalSubjectFactory, ChartDataFactory, ChartDrawer
-from kerykeion.schemas import KerykeionPointModel
+from kerykeion.schemas import AstrologicalSubjectModel, KerykeionPointModel
 
 from ..zodiac import SIGN_NAMES
-from .models import ChartPosition, ChartRequest, ChartSnapshot
+from .models import ChartPosition, ChartRequest, ChartSnapshot, TransitAspect, TransitSnapshot
 
 
 POINT_LABELS = {
@@ -29,11 +29,10 @@ def _position(point: KerykeionPointModel, label: str) -> ChartPosition:
     )
 
 
-def calculate_chart(request: ChartRequest) -> ChartSnapshot:
+def _subject(request: ChartRequest, name: str) -> AstrologicalSubjectModel:
     location = request.location
-    active_points = list(POINT_LABELS)
-    subject = AstrologicalSubjectFactory.from_iso_utc_time(
-        name="Sky chart",
+    return AstrologicalSubjectFactory.from_iso_utc_time(
+        name=name,
         iso_utc_time=request.instant_utc.isoformat(),
         lng=location.longitude,
         lat=location.latitude,
@@ -42,9 +41,13 @@ def calculate_chart(request: ChartRequest) -> ChartSnapshot:
         zodiac_type="Tropical",
         houses_system_identifier="P",
         perspective_type="Apparent Geocentric",
-        active_points=active_points,
+        active_points=list(POINT_LABELS),
     )
-    data = ChartDataFactory.create_natal_chart_data(subject, active_points=active_points)
+
+
+def calculate_chart(request: ChartRequest) -> ChartSnapshot:
+    subject = _subject(request, "Sky chart")
+    data = ChartDataFactory.create_natal_chart_data(subject, active_points=list(POINT_LABELS))
     drawer = ChartDrawer(
         data,
         theme="dark",
@@ -84,4 +87,28 @@ def calculate_chart(request: ChartRequest) -> ChartSnapshot:
         aspect_grid_svg=drawer.generate_aspect_grid_only_svg_string(
             remove_css_variables=True
         ).encode("utf-8"),
+    )
+
+
+def calculate_transit(natal: ChartRequest, transit: ChartRequest) -> TransitSnapshot:
+    data = ChartDataFactory.create_transit_chart_data(
+        _subject(natal, "Natal"), _subject(transit, "Transit"), active_points=list(POINT_LABELS),
+    )
+    drawer = ChartDrawer(
+        data,
+        theme="dark",
+        style="modern",
+        transparent_background=True,
+        show_zodiac_background_ring=True,
+    )
+    aspects = (
+        TransitAspect(
+            POINT_LABELS[aspect.p2_name], aspect.aspect.title(), POINT_LABELS[aspect.p1_name], abs(aspect.orbit),
+        )
+        for aspect in data.aspects
+    )
+    return TransitSnapshot(
+        natal, transit,
+        drawer.generate_wheel_only_svg_string(remove_css_variables=True).encode("utf-8"),
+        tuple(sorted(aspects, key=lambda aspect: (aspect.orb, aspect.transit_point, aspect.natal_point, aspect.aspect))),
     )

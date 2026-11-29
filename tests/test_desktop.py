@@ -3,9 +3,12 @@ from datetime import UTC, datetime
 from math import atan2, cos, degrees, dist, radians, sin
 import os
 import re
+from threading import Event
+from time import monotonic
 from xml.etree import ElementTree
 
 from PyQt6.QtCore import QDate, QPoint, QPointF, QSettings, Qt, QTime, QTimer
+from PyQt6.QtSvgWidgets import QSvgWidget
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDateEdit, QDialog, QDoubleSpinBox, QHeaderView, QLabel, QLineEdit, QMessageBox,
@@ -13,11 +16,11 @@ from PyQt6.QtWidgets import (
 )
 import pytest
 
-from astroshem import app
+from astroshem import app, transit_controller
 from astroshem.astrology.decans import face_at_longitude
-from astroshem.astrology.kerykeion_adapter import calculate_chart
-from astroshem.astrology.models import BERLIN, ChartRequest, Location
-from astroshem.settings import load_location
+from astroshem.astrology.kerykeion_adapter import calculate_chart, calculate_transit
+from astroshem.astrology.models import BERLIN, ChartRequest, Location, TransitAspect, TransitSnapshot
+from astroshem.settings import load_location, save_location
 from astroshem.shem.catalog import load_catalog
 from astroshem.subjects import SubjectRepository, SubjectStoreError
 from astroshem.ui.chart_view import ChartView
@@ -498,6 +501,277 @@ def _choose_page(window, text):
     button = window.findChild(QPushButton, f"navigate{text}")
     assert button.accessibleName() == text
     button.click()
+
+
+def _wait_until(condition):
+    deadline = monotonic() + 5
+    while not condition():
+        if monotonic() >= deadline:
+            pytest.fail("Timed out waiting for the transit calculation")
+        QTest.qWait(10)
+
+
+def test_transits_empty_library_links_to_subjects_and_requires_selection(application, tmp_path):
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    repository = SubjectRepository(tmp_path / "subjects.sqlite3")
+    window = MainWindow(load_catalog(), settings=settings)
+    controller = app.ChartController(window, settings, repository)
+    window.show()
+    try:
+        _choose_page(window, "Transits")
+        selector = window.transits.findChild(QComboBox, "transitSubject")
+        calculate = window.transits.findChild(QPushButton, "calculateTransits")
+        open_subjects = window.transits.findChild(QPushButton, "openTransitSubjects")
+        assert window.findChild(QLabel, "transitsTitle").isVisible()
+        assert window.findChild(QPushButton, "navigateTransits").isChecked()
+        assert selector.count() == 1 and not calculate.isEnabled()
+        assert open_subjects.isVisible()
+        open_subjects.click()
+        assert window.subjects.isVisible()
+        assert window.findChild(QPushButton, "navigateSubjects").isChecked()
+
+        repository.create("New subject", ChartRequest(datetime(2001, 2, 3, tzinfo=UTC), BERLIN))
+        _choose_page(window, "Transits")
+        assert not open_subjects.isVisible()
+        assert selector.count() == 2 and selector.currentData() is None and not calculate.isEnabled()
+        selector.setCurrentIndex(1)
+        assert calculate.isEnabled()
+    finally:
+        controller.shutdown()
+        window.close()
+
+
+def test_transits_prefills_home_subject_and_preserves_the_chosen_instant(application, tmp_path, monkeypatch):
+    instant = datetime(2026, 11, 20, 10, tzinfo=UTC)
+
+    class Clock:
+        @staticmethod
+        def now(timezone):
+            assert timezone is UTC
+            return instant
+
+    monkeypatch.setattr(transit_controller, "datetime", Clock)
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    paris = Location("Paris", 48.8566, 2.3522, "Europe/Paris")
+    save_location(settings, paris)
+    repository = SubjectRepository(tmp_path / "subjects.sqlite3")
+    birth = ChartRequest(datetime(1990, 6, 15, 12, tzinfo=UTC), BERLIN)
+    first = repository.create("Ada", birth)
+    second = repository.create("Ada", birth)
+    window = MainWindow(load_catalog(), settings=settings)
+    controller = app.ChartController(window, settings, repository)
+    window.show()
+    try:
+        controller.open_subject(second.id)
+        _choose_page(window, "Transits")
+        page = window.transits
+        selector = page.findChild(QComboBox, "transitSubject")
+        calculate = page.findChild(QPushButton, "calculateTransits")
+        date = page.findChild(QLabel, "transitDate")
+        location = page.findChild(QLabel, "transitLocation")
+        results = page.findChild(QWidget, "transitResults")
+        assert selector.currentData() == second.id
+        first_label = selector.itemText(selector.findData(first.id))
+        assert first_label != selector.currentText()
+        assert "1990-06-15" in first_label and "Berlin" in first_label
+        assert date.text() == "2026-11-20 11:00:00 (UTC+01:00)"
+        assert location.text() == "Paris · Europe/Paris"
+        assert not results.isVisible()
+
+        def enter_repeated_time(dialog):
+            dialog.findChild(QDateEdit).setDate(QDate(2026, 3, 29))
+            dialog.findChild(QTimeEdit).setTime(QTime(2, 30))
+            apply = _dialog_button(dialog, "Apply")
+            assert not apply.isEnabled()
+            dialog.findChild(QDateEdit).setDate(QDate(2026, 10, 25))
+            occurrence = dialog.findChild(QComboBox)
+            assert occurrence.count() == 2
+            occurrence.setCurrentIndex(1)
+            apply.click()
+
+        _with_modal_dialog(
+            application, page.findChild(QPushButton, "changeTransitDate").click, DateTimeDialog, enter_repeated_time,
+        )
+        assert date.text() == "2026-10-25 02:30:00 (UTC+01:00)"
+
+        def choose_new_york(dialog):
+            query = dialog.findChild(QLineEdit, "citySearch")
+            query.setFocus()
+            QTest.keyClicks(query, "New York")
+            popup = query.completer().popup()
+            _wait_until(popup.isVisible)
+            assert "New York" in popup.model().index(0, 0).data()
+            QTest.keyClick(query, Qt.Key.Key_Return)
+            assert dialog.findChild(QLineEdit, "locationTimeZone").text() == "America/New_York"
+            _dialog_button(dialog, "Apply").click()
+
+        _with_modal_dialog(
+            application, page.findChild(QPushButton, "changeTransitLocation").click, LocationDialog, choose_new_york,
+        )
+        assert date.text() == "2026-10-24 21:30:00 (UTC-04:00)"
+        assert "America/New_York" in location.text()
+        assert load_location(settings) == paris
+        assert not results.isVisible()
+
+        calculate.click()
+        _wait_until(calculate.isEnabled)
+        assert results.isVisible()
+        assert page.findChild(QSvgWidget, "transitWheel").renderer().isValid()
+        assert page.findChild(QTableWidget, "transitAspects").rowCount() > 0
+        assert "1990-06-15 14:00:00 (UTC+02:00)" in page.findChild(QLabel, "natalComparison").text()
+        assert date.text() in page.findChild(QLabel, "transitComparison").text()
+        _choose_page(window, "Home")
+        assert window.findChild(QLabel, "chartTitle").text() == "Ada’s natal chart"
+        _choose_page(window, "Transits")
+        assert selector.currentData() == second.id and results.isVisible()
+        assert date.text() == "2026-10-24 21:30:00 (UTC-04:00)"
+    finally:
+        controller.shutdown()
+        window.close()
+
+
+def test_transits_keeps_previous_results_and_calculates_only_the_latest_pending_request(
+    application, tmp_path, monkeypatch,
+):
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    repository = SubjectRepository(tmp_path / "subjects.sqlite3")
+    subjects = [
+        repository.create(name, ChartRequest(datetime(1990, 6, day, 12, tzinfo=UTC), BERLIN))
+        for day, name in enumerate(("Original", "Running", "Replaced", "Latest"), start=15)
+    ]
+    original, running, replaced, latest = subjects
+    clock = ChartRequest(datetime(2026, 11, 20, 10, tzinfo=UTC), BERLIN)
+    wheel = calculate_transit(original.birth, clock).wheel_svg
+    requests = []
+    running_started = Event()
+    running_release = Event()
+    latest_started = Event()
+    latest_release = Event()
+
+    def calculate_transit_in_worker(natal, transit):
+        requests.append(natal)
+        if natal == running.birth:
+            running_started.set()
+            if not running_release.wait(8):
+                raise RuntimeError("First worker did not unblock")
+        elif natal == latest.birth:
+            latest_started.set()
+            if not latest_release.wait(8):
+                raise RuntimeError("Latest worker did not unblock")
+            return TransitSnapshot(natal, transit, wheel, ())
+        elif natal == replaced.birth:
+            raise RuntimeError("Ephemeris unavailable")
+        return TransitSnapshot(natal, transit, wheel, (TransitAspect("Saturn", "Square", "Uranus", 0.144),))
+
+    monkeypatch.setattr(transit_controller, "calculate_transit", calculate_transit_in_worker)
+    window = MainWindow(load_catalog(), settings=settings)
+    controller = app.ChartController(window, settings, repository)
+    window.show()
+    try:
+        _choose_page(window, "Transits")
+        page = window.transits
+        selector = page.findChild(QComboBox, "transitSubject")
+        calculate = page.findChild(QPushButton, "calculateTransits")
+        summary = page.findChild(QLabel, "natalComparison")
+        status = page.findChild(QLabel, "transitStatus")
+        error = page.findChild(QLabel, "transitError")
+        table = page.findChild(QTableWidget, "transitAspects")
+
+        def submit(subject):
+            selector.setCurrentIndex(selector.findData(subject.id))
+            assert calculate.isEnabled()
+            calculate.click()
+
+        submit(original)
+        _wait_until(calculate.isEnabled)
+        original_label = summary.text()
+        assert "Original" in original_label and table.item(0, 0).text() == "Saturn"
+
+        submit(running)
+        assert running_started.wait(5)
+        submit(replaced)
+        submit(latest)
+        running_release.set()
+        _wait_until(latest_started.is_set)
+        assert "Showing previous comparison." in status.text()
+        assert summary.text() == original_label and table.rowCount() == 1
+
+        latest_release.set()
+        _wait_until(calculate.isEnabled)
+        latest_label = summary.text()
+        assert "Latest" in latest_label and table.rowCount() == 0
+        assert page.findChild(QLabel, "noTransitAspects").isVisible()
+        assert requests == [original.birth, running.birth, latest.birth]
+
+        submit(replaced)
+        _wait_until(calculate.isEnabled)
+        assert "Ephemeris unavailable" in error.text()
+        assert summary.text() == latest_label and page.findChild(QSvgWidget, "transitWheel").isVisible()
+        assert "Showing previous comparison." in status.text()
+    finally:
+        running_release.set()
+        latest_release.set()
+        controller.shutdown()
+        window.close()
+
+
+def test_transits_refreshes_subject_edits_and_clears_a_deleted_comparison(application, tmp_path):
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    repository = SubjectRepository(tmp_path / "subjects.sqlite3")
+    subject = repository.create("Ada", ChartRequest(datetime(1990, 6, 15, 12, tzinfo=UTC), BERLIN))
+    window = MainWindow(load_catalog(), settings=settings)
+    controller = app.ChartController(window, settings, repository)
+    window.show()
+    try:
+        controller.open_subject(subject.id)
+        _choose_page(window, "Transits")
+        page = window.transits
+        selector = page.findChild(QComboBox, "transitSubject")
+        calculate = page.findChild(QPushButton, "calculateTransits")
+        summary = page.findChild(QLabel, "natalComparison")
+        status = page.findChild(QLabel, "transitStatus")
+        results = page.findChild(QWidget, "transitResults")
+        calculate.click()
+        _wait_until(calculate.isEnabled)
+        initial_summary = summary.text()
+        assert results.isVisible() and "1990-06-15" in initial_summary
+
+        def rename(dialog):
+            dialog.findChild(QLineEdit, "subjectName").setText("Ada Lovelace")
+            _dialog_button(dialog, "Save changes").click()
+
+        _choose_page(window, "Home")
+        _with_subject_dialog(application, window, rename)
+        _choose_page(window, "Transits")
+        assert selector.currentText() == "Ada Lovelace"
+        assert summary.text() == initial_summary and not status.text()
+
+        def change_birth(dialog):
+            dialog.findChild(QDateEdit).setDate(QDate(1990, 6, 16))
+            _dialog_button(dialog, "Save changes").click()
+
+        _choose_page(window, "Home")
+        _with_subject_dialog(application, window, change_birth)
+        _choose_page(window, "Transits")
+        assert summary.text() == initial_summary and "Showing previous comparison." in status.text()
+        assert calculate.isEnabled()
+        calculate.click()
+        _wait_until(calculate.isEnabled)
+        assert "Ada Lovelace" in summary.text() and "1990-06-16" in summary.text()
+
+        _choose_page(window, "Subjects")
+        table = window.subjects.findChild(QTableWidget, "subjectsTable")
+        _with_modal_dialog(
+            application, _delete_button(table, 0).click, QMessageBox,
+            lambda dialog: _dialog_button(dialog, "Delete subject").click(),
+        )
+        _choose_page(window, "Transits")
+        assert selector.currentData() is None and not calculate.isEnabled()
+        assert not results.isVisible() and not summary.text()
+        assert page.findChild(QPushButton, "openTransitSubjects").isVisible()
+    finally:
+        controller.shutdown()
+        window.close()
 
 
 def test_sidebar_navigation_and_preference(application, tmp_path):

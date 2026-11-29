@@ -76,3 +76,19 @@ class ChartSnapshot:
     @property
     def seventh_cusp(self) -> float:
         return self.cusps[6].longitude
+
+
+@dataclass(frozen=True, slots=True)
+class TransitAspect:
+    transit_point: str
+    aspect: str
+    natal_point: str
+    orb: float
+
+
+@dataclass(frozen=True, slots=True)
+class TransitSnapshot:
+    natal: ChartRequest
+    transit: ChartRequest
+    wheel_svg: bytes
+    aspects: tuple[TransitAspect, ...]
